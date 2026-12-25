@@ -155,6 +155,9 @@ AppConfig LoadConfig(bool* outIsFirstRun, bool* outHasOnboardingKey) {
         static_cast<int>(GetPrivateProfileIntW(kGeneralSection, L"NotificationPosition", 1, iniPath)), 0, 3);
     cfg.notificationPosition = static_cast<OsdPosition>(pos);
     cfg.allowAllPowerModesOnBattery = GetPrivateProfileIntW(kGeneralSection, L"AllowAllPowerModesOnBattery", 0, iniPath) != 0;
+    cfg.showModeIcon = GetPrivateProfileIntW(kGeneralSection, L"ShowModeIcon", 0, iniPath) != 0;
+    cfg.batteryDefault = static_cast<int>(GetPrivateProfileIntW(kGeneralSection, L"BatteryDefault", -1, iniPath));
+    cfg.acDefault = static_cast<int>(GetPrivateProfileIntW(kGeneralSection, L"ACDefault", -1, iniPath));
     cfg.syncWindowsPowerMode = GetPrivateProfileIntW(kGeneralSection, L"SyncWindowsPowerMode", 1, iniPath) != 0;
     int onboardingRaw = static_cast<int>(GetPrivateProfileIntW(kGeneralSection, L"OnboardingCompleted", -1, iniPath));
     if (outHasOnboardingKey) {
@@ -191,6 +194,9 @@ void SaveConfig(const AppConfig& cfg) {
     writeInt(kGeneralSection, L"NotificationDurationMs", ClampInt(cfg.notificationDurationMs, 500, 5000));
     writeInt(kGeneralSection, L"NotificationPosition", static_cast<int>(cfg.notificationPosition));
     writeInt(kGeneralSection, L"AllowAllPowerModesOnBattery", cfg.allowAllPowerModesOnBattery ? 1 : 0);
+    writeInt(kGeneralSection, L"ShowModeIcon", cfg.showModeIcon);
+    writeInt(kGeneralSection, L"BatteryDefault", cfg.batteryDefault);
+    writeInt(kGeneralSection, L"ACDefault", cfg.acDefault);
     writeInt(kGeneralSection, L"SyncWindowsPowerMode", cfg.syncWindowsPowerMode ? 1 : 0);
     writeInt(kGeneralSection, L"OnboardingCompleted", cfg.onboardingCompleted ? 1 : 0);
 }

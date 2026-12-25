@@ -32,6 +32,9 @@ struct AppConfig {
     OsdPosition notificationPosition = OsdPosition::BottomCenter;
     bool allowAllPowerModesOnBattery = false;
     bool syncWindowsPowerMode = true;
+    bool showModeIcon = false;
+    int batteryDefault = -1;
+    int acDefault = -1;
     bool onboardingCompleted = false;
 
     uint8_t TriggerMask() const {

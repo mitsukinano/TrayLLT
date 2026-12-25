@@ -47,10 +47,18 @@ HardwareListeners::~HardwareListeners() {
     Stop();
 }
 
-void HardwareListeners::Start(HWND notifyHwnd) {
+void HardwareListeners::Start(HWND notifyHwnd, bool listenForDriverKeys) {
     if (running_.load(std::memory_order_relaxed)) return;
 
     hwnd_ = notifyHwnd;
+    // The EnergyDrv key wait handle competes with Lenovo Hotkeys for Fn+Q.
+    // ITS reports mode changes via the slider watcher, including after resume.
+    if (!listenForDriverKeys) {
+        running_.store(true, std::memory_order_release);
+        StartWmiSubscriptions();
+        return;
+    }
+
     stopEvent_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     resumeEvent_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     if (!stopEvent_ || !resumeEvent_) {

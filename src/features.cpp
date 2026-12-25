@@ -1,10 +1,13 @@
 #include "features.h"
 
+#include <initializer_list>
+#include <winsvc.h>
 #include <mmdeviceapi.h>
 #include <endpointvolume.h>
 #include <powrprof.h>
 #include <tlhelp32.h>
 #include <cwchar>
+#include <cstring>
 #include <cwctype>
 
 namespace {
@@ -93,6 +96,71 @@ bool IsBatteryPresentNow() {
     SYSTEM_POWER_STATUS sps{};
     if (!GetSystemPowerStatus(&sps)) return false;
     return (sps.BatteryFlag & 128u) == 0 && sps.BatteryFlag != 255u;
+}
+
+// ThinkBook ITS stores different values from GameZone. Never write these keys.
+// Lenovo has shipped numeric values as both integers and strings.
+int SliderValue(const wchar_t* key, const wchar_t* name) {
+    wchar_t buffer[32]{};
+    DWORD size = sizeof(buffer), type = 0;
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, key, name,
+            RRF_RT_REG_DWORD | RRF_RT_REG_QWORD | RRF_RT_REG_SZ,
+            &type, buffer, &size) != ERROR_SUCCESS) return -1;
+    if (type == REG_SZ) {
+        wchar_t* end = nullptr;
+        long value = wcstol(buffer, &end, 10);
+        return end != buffer && *end == 0 && value >= 0 ? static_cast<int>(value) : -1;
+    }
+    uint64_t value = 0;
+    if (size != 4 && size != 8) return -1;
+    memcpy(&value, buffer, size);
+    return value <= INT32_MAX ? static_cast<int>(value) : -1;
+}
+
+const wchar_t* CurrentField() {
+    int flags = SliderValue(kItsSlider, L"ITS_FN_Capability");
+    return flags >= 0 && (flags & 16) ? L"ITS_CurrentSettingV" : L"ITS_CurrentSetting";
+}
+
+bool ReadItsMode(PowerModeState& mode, bool legacy) {
+    int setting = -1;
+    if (legacy) {
+        int automatic = SliderValue(kLegacySlider, L"AutomaticModeSetting");
+        setting = SliderValue(kLegacySlider, L"CurrentSetting");
+        if (automatic != (setting == 0 ? 2 : 1)) return false;
+    } else {
+        if (SliderValue(kItsSlider, L"Version") < 8192) return false;
+        setting = SliderValue(kItsSlider, CurrentField());
+    }
+    switch (setting) {
+        case 0: mode = PowerModeState::Balance; return true;
+        case 1: mode = PowerModeState::Quiet; return true;
+        case 3: mode = PowerModeState::Performance; return true;
+        case 4: mode = PowerModeState::Extreme; return true;
+        default: return false;
+    }
+}
+
+bool RequestItsMode(PowerModeState mode, bool legacy) {
+    DWORD command;
+    switch (mode) {
+        case PowerModeState::Balance: command = legacy ? 135 : 163; break;
+        case PowerModeState::Quiet: command = legacy ? 146 : 164; break;
+        case PowerModeState::Performance: command = legacy ? 148 : 165; break;
+        case PowerModeState::Extreme: if (legacy) return false; command = 172; break;
+        default: return false;
+    }
+    SC_HANDLE manager = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+    if (!manager) return false;
+    SC_HANDLE service = OpenServiceW(manager, legacy ? L"LITSSVC" : L"LenovoProcessManagement", SERVICE_USER_DEFINED_CONTROL);
+    CloseServiceHandle(manager);
+    if (!service) return false;
+    SERVICE_STATUS status{};
+    bool accepted = !legacy || mode == PowerModeState::Balance ||
+                    ControlService(service, 134, &status) != FALSE;
+    if (accepted) accepted = ControlService(service, command, &status) != FALSE;
+    CloseServiceHandle(service);
+    return accepted;
 }
 
 bool IsAcConnectedNow() {
@@ -335,6 +403,20 @@ void FeatureManager::DetectCapabilities() {
         caps_.hasCustomToOtherBug = ContainsInsensitive(biosVer, L"K1CN");
     }
 
+    // SMBIOS may only report a machine type (e.g. 21R0). Probe ITS directly.
+    PowerModeState probe{};
+    if (!caps_.powerMode || !GetPowerMode(probe)) {
+        bool legacy = SliderValue(kItsSlider, L"Version") < 8192;
+        if (ReadItsMode(probe, legacy)) {
+            caps_.powerMode = caps_.useThinkBookIts = true;
+            caps_.legacyIts = legacy;
+            caps_.powerModeCount = 0;
+            for (auto mode : {PowerModeState::Quiet, PowerModeState::Balance, PowerModeState::Performance})
+                caps_.powerModes[caps_.powerModeCount++] = mode;
+            if (!legacy) caps_.powerModes[caps_.powerModeCount++] = PowerModeState::Extreme;
+        }
+    }
+
     // Battery Mode, Night Charge, Always On USB
     if (caps_.batteryPresent) {
         BatteryModeState bm{};
@@ -435,7 +517,7 @@ FeatureSnapshot FeatureManager::ReadSnapshot(bool cachedFnLockValid, bool cached
         GetWinKeyLocked(snap.winKeyLocked);
     }
     if (caps_.powerMode) {
-        GetPowerMode(snap.powerMode);
+        snap.powerModeKnown = GetPowerMode(snap.powerMode);
     }
     if (caps_.batteryMode) {
         GetBatteryMode(snap.batteryMode);
@@ -555,7 +637,20 @@ bool FeatureManager::SetWinKeyLocked(bool locked) {
     return wmi_.CallVoid(L"LENOVO_GAMEZONE_DATA", L"SetWinKeyStatus", &p, 1);
 }
 
+void FeatureManager::DescribePowerMode(wchar_t* text, size_t count) const {
+    const wchar_t* backend = caps_.useThinkBookIts
+        ? (caps_.legacyIts ? L"LITSSVC" : L"LenovoProcessManagement")
+        : (caps_.powerMode ? L"GameZone" : L"Unavailable");
+    swprintf_s(text, count,
+        L"Power mode interface: %ls\r\nPowerSlider version: %d\r\n%ls: %d\r\n"
+        L"Legacy automatic/current: %d / %d\r\n\r\n-1 means missing or unreadable.",
+        backend, SliderValue(kItsSlider, L"Version"), CurrentField(),
+        SliderValue(kItsSlider, CurrentField()), SliderValue(kLegacySlider, L"AutomaticModeSetting"),
+        SliderValue(kLegacySlider, L"CurrentSetting"));
+}
+
 bool FeatureManager::GetPowerMode(PowerModeState& outMode) {
+    if (caps_.useThinkBookIts) return ReadItsMode(outMode, caps_.legacyIts);
     int32_t raw = 0;
     if (!wmi_.CallInt(L"LENOVO_GAMEZONE_DATA", L"GetSmartFanMode", nullptr, 0, L"Data", raw)) {
         return false;
@@ -567,7 +662,7 @@ bool FeatureManager::GetPowerMode(PowerModeState& outMode) {
         case 2:   outMode = PowerModeState::Performance; break;
         case 223: outMode = PowerModeState::Extreme; break;
         case 254: outMode = PowerModeState::Custom; break;
-        default:  outMode = PowerModeState::Balance; break;
+        default:  return false;
     }
     return true;
 }
@@ -593,6 +688,9 @@ FeatureSetStatus FeatureManager::SetPowerMode(PowerModeState mode, const AppConf
         !cfg.allowAllPowerModesOnBattery && !IsAcConnectedNow()) {
         return FeatureSetStatus::AcRequired;
     }
+
+    if (caps_.useThinkBookIts)
+        return RequestItsMode(mode, caps_.legacyIts) ? FeatureSetStatus::Ok : FeatureSetStatus::Failed;
 
     PowerModeState current = PowerModeState::Balance;
     GetPowerMode(current);
