@@ -40,7 +40,7 @@ public:
     HardwareListeners(const HardwareListeners&) = delete;
     HardwareListeners& operator=(const HardwareListeners&) = delete;
 
-    void Start(HWND notifyHwnd);
+    void Start(HWND notifyHwnd, bool listenForDriverKeys);
     void Stop();
     void OnPowerResume();
 

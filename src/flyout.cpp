@@ -412,7 +412,7 @@ void FlyoutWindow::PopulateDropdownForTile(int tileIndex) {
                 PowerModeState m = caps_.powerModes[i];
                 dropdown_.labels[dropdown_.itemCount] = FeatureManager::PowerModeLabel(m);
                 dropdown_.optionValues[dropdown_.itemCount] = static_cast<int>(m);
-                if (snap_.powerMode == m) dropdown_.selectedItem = dropdown_.itemCount;
+                if (snap_.powerModeKnown && snap_.powerMode == m) dropdown_.selectedItem = dropdown_.itemCount;
                 dropdown_.itemCount++;
             }
             break;
@@ -509,7 +509,7 @@ void FlyoutWindow::TileDisplayInfo(const BentoTile& t, LucideIcon& outIcon, bool
             break;
         case FlyoutRowId::PowerMode:
             outIcon = LucideIcon::Gauge;
-            outValue = FeatureManager::PowerModeLabel(snap_.powerMode);
+            outValue = snap_.powerModeKnown ? FeatureManager::PowerModeLabel(snap_.powerMode) : L"Unknown";
             break;
         case FlyoutRowId::GpuWorkingMode:
             outIcon = LucideIcon::Cpu;
