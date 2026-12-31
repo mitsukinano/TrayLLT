@@ -60,7 +60,7 @@ flowchart LR
 
 ## Features
 
-- **[Tray power modes](#tray-power-modes):** On supported Lenovo laptops, show the current power mode on the tray icon, switch modes from the right-click menu, and choose separate defaults for battery and plugged-in use.
+- **[Tray Power Modes](#tray-power-modes):** Switch power modes directly from the tray menu, configure separate battery and plugged-in defaults, choose a tray icon mode style (`Monochrome (Off)`, `Accent`, or `Letter Badge`), and support ThinkBook ITS (`LenovoProcessManagement` / `LITSSVC`) fallback when GameZone WMI is unavailable.
 - **Quick Toggles (Left-Click Tray Flyout):**
   - **Microphone:** Mute/unmute active capture endpoints via Core Audio (syncs mic LED where supported)
   - **Touchpad Lock:** Precision Touchpad (`Ctrl+Win+F24`) or GameZone WMI (`SetTPStatus`)
@@ -83,9 +83,10 @@ flowchart LR
   - Guided 5-step onboarding (`TrayLLT.exe --setup`, auto-open on first run/active conflicts, or tray menu -> `Setup Assistant...`) to inspect `EnergyDrv`/WMI status and reversibly disable conflicting `Lenovo Vantage`, `Lenovo Fn & Function Keys`, `Legion Zone`, and `Legion Space` services, scheduled tasks, and startup entries
 - **System Integration:**
   - Elevated manifest (`requireAdministrator`) with Task Scheduler startup entry (`HIGHEST` privilege, no UAC prompt at logon)
+  - App-settings context menu (`Switch Mode`, `Power Options`, `Smart Fn Lock`, `Notifications`, `Tray Icon`, `Setup Assistant...`, `Run at Windows Startup`, `Advanced >` probe & config, `About TrayLLT`, `Exit`)
   - Portable `TrayLLT.ini` configuration next to the executable
   - `About TrayLLT` dialog from the tray menu showing version, developer GitHub profile (`@mitsukinano`), repository link, and license
-  - Hardware capability probe and driver benchmark via `TrayLLT.exe --probe`
+  - Hardware capability probe and driver benchmark via `TrayLLT.exe --probe` or `Advanced -> Hardware Probe & Benchmark...`
 
 ---
 
@@ -123,7 +124,7 @@ NotificationDurationMs=1500
 NotificationPosition=1
 AllowAllPowerModesOnBattery=0
 SyncWindowsPowerMode=1
-ShowModeIcon=0
+TrayIconStyle=0
 BatteryDefault=-1
 ACDefault=-1
 OnboardingCompleted=1
@@ -131,16 +132,23 @@ OnboardingCompleted=1
 
 - `InvertHardwareState`: `-1` = auto-detect from BIOS registry, `0` = force normal (`0xE` On / `0xF` Off), `1` = force inverted.
 - `NotificationPosition`: `0` = Bottom Right, `1` = Bottom Center, `2` = Top Right, `3` = Top Center.
+- `TrayIconStyle`: `0` = Monochrome (Off), `1` = Accent (`L.` + dot tinted to active Power Mode with subtle glow), `2` = Letter Badge (`5x7` `Q`/`B`/`P`/`E`/`C`/`?`). Legacy `ShowModeIcon=1` maps to `2` on load.
+- `BatteryDefault` / `ACDefault`: `-1` = Unchanged, `0` = Quiet, `1` = Balance, `2` = Performance, `223` = Extreme.
 
 ---
 
-## Tray power modes
+## Tray Power Modes
 
-Right-click the icon on supported systems to switch modes or enable **Show mode on tray icon**. Q, B, P, E and C indicate Quiet, Balance, Performance, Extreme and Custom. A question mark means no confirmed reading. The original icon remains the default.
+Right-click the tray icon on supported systems to open **Switch Mode**, configure **Power Options**, or pick a **Tray Icon** style:
 
-**Battery default** and **Plugged-in default** start at **Unchanged**. A selection applies when that source becomes active, at startup, or when editing the active default. Manual overrides survive repeated power notifications. Only advertised menu choices can be applied. Battery restrictions still apply. The INI stores -1 for Unchanged, 0 for Quiet, 1 for Balance, 2 for Performance and 223 for Extreme.
+- **Tray Icon Styles:**
+  - **Monochrome (Off):** Standard Windows theme-adaptive `L.` glyph without power mode tinting.
+  - **Accent:** Borderless `L.` glyph colored by the active power mode with a subtle glow.
+  - **Letter Badge:** Solid `5x7` mode badge (`Q` = Quiet, `B` = Balance, `P` = Performance, `E` = Extreme, `C` = Custom, `?` = unknown/unconfirmed).
+- **Battery Default & Plugged-in Default:** Both start at **Unchanged** (`-1`). A selected default applies at startup, when AC/battery power source changes, or when changing the active source default. Manual overrides persist across repeated power notifications. Battery restrictions still apply unless **Allow Performance on Battery** is enabled.
+- **ThinkBook ITS Fallback:** If Lenovo GameZone WMI cannot supply a power mode, TrayLLT probes `LenovoProcessManagement` `PowerSlider` (version `8192` or newer) or `LITSSVC` (`ControlService` requests). **Power Options -> Power Mode Diagnostics...** inspects active interfaces and registry readings without modifying modes. In ITS mode TrayLLT skips raw `EnergyDrv` key registration so Lenovo Hotkeys can continue handling `Fn+Q`, while WMI notifications remain active. Register mappings follow [ThinkBook Toolkit](https://github.com/lhzlhz419/ThinkBookToolkit).
 
-If GameZone cannot supply a mode, TrayLLT checks LenovoProcessManagement PowerSlider (version 8192 or later) or, on older systems, LITSSVC. Detection uses the actual mode values even when the BIOS only reports a machine code. **Power Options → Power mode diagnostics** shows the interface and readings without changing modes. Legacy switching supports Quiet, Balance and Performance only. It watches registry changes and requests modes through the service. Extreme corresponds to Geek and may be rejected by the device. Leave that service and Lenovo Hotkeys running. In ITS mode TrayLLT does not register for raw EnergyDrv key events, so Lenovo can handle Fn+Q. WMI notifications stay enabled, but driver-only Fn+F4 and Fn+F10 handling is unavailable in this mode. The mappings follow [ThinkBook Toolkit](https://github.com/lhzlhz419/ThinkBookToolkit). Avoid running competing mode automation.
+---
 
 ## Build from Source
 

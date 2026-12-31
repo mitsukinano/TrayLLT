@@ -16,6 +16,12 @@ enum class OsdPosition : int {
     TopCenter    = 3,
 };
 
+enum class TrayIconStyle : int {
+    Monochrome  = 0,
+    Accent      = 1,
+    LetterBadge = 2,
+};
+
 struct AppConfig {
     // [SmartFnLock]
     bool smartFnEnabled = true;
@@ -32,7 +38,7 @@ struct AppConfig {
     OsdPosition notificationPosition = OsdPosition::BottomCenter;
     bool allowAllPowerModesOnBattery = false;
     bool syncWindowsPowerMode = true;
-    bool showModeIcon = false;
+    TrayIconStyle trayIconStyle = TrayIconStyle::Monochrome;
     int batteryDefault = -1;
     int acDefault = -1;
     bool onboardingCompleted = false;

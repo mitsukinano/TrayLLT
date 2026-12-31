@@ -15,6 +15,7 @@
 #include <shlobj.h>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <cwchar>
 #include <cstdint>
 
@@ -26,8 +27,10 @@ constexpr UINT WM_TRAYICON           = WM_APP + 1;
 constexpr UINT WM_APP_CHECK_LOCK_KEY = WM_APP + 15;
 constexpr UINT WM_APP_CLOSE_MENU     = WM_APP + 16;
 constexpr UINT WM_APP_OPEN_SETUP     = WM_APP + 20;
+constexpr UINT WM_ITS_CHANGED        = WM_APP + 31;
 constexpr UINT kTrayIconId           = 1;
 constexpr UINT_PTR kTimerTpRead      = 101;
+constexpr UINT_PTR kConfirmMode      = 112;
 
 enum MenuId : UINT {
     IDM_OPEN_PANEL       = 1000,
@@ -48,15 +51,17 @@ enum MenuId : UINT {
     IDM_OSD_POS_TC       = 1035,
     IDM_ALLOW_BATT_PERF  = 1040,
     IDM_SYNC_WIN_POWER   = 1041,
+    IDM_TRAY_ICON_MONO   = 1045,
+    IDM_TRAY_ICON_ACCENT = 1046,
+    IDM_TRAY_ICON_BADGE  = 1047,
 
     IDM_PROBE_DIALOG     = 1050,
     IDM_RUN_ONBOARDING   = 1051,
     IDM_RUN_STARTUP      = 1052,
     IDM_OPEN_INI         = 1053,
     IDM_ABOUT_DIALOG     = 1054,
-    IDM_EXIT             = 1099,
     IDM_MODE_INFO        = 1098,
-    IDM_MODE_ICON        = 1100,
+    IDM_EXIT             = 1099,
     IDM_MODE_NOW         = 1110,
     IDM_MODE_BATTERY     = 1120,
     IDM_MODE_AC          = 1130,
@@ -80,6 +85,7 @@ struct AppState {
     HWND hwnd = nullptr;
     HHOOK kbHook = nullptr;
     HICON trayIcon = nullptr;
+    HICON modeIcon = nullptr;
     UINT wmTaskbarCreated = 0;
     bool trayAdded = false;
     int suppressWinKeyOsd = 0;
@@ -93,8 +99,9 @@ struct AppState {
     HKEY slider = nullptr;
     HANDLE changed = nullptr;
     HANDLE wait = nullptr;
-    HICON modeIcon = nullptr;
-    int renderedMode = -2;
+    int renderedMode = -99;
+    TrayIconStyle renderedStyle = TrayIconStyle::Monochrome;
+    bool renderedLightTheme = false;
 };
 
 AppState* g_app = nullptr;
@@ -128,8 +135,30 @@ float DistPointToSeg(float px, float py, float ax, float ay, float bx, float by)
     return std::hypotf(px - (ax + t * vx), py - (ay + t * vy));
 }
 
-HICON CreateBorderlessTrayIcon(int size) {
-    if (size < 16) size = 16;
+struct ModeAccentStyle {
+    uint32_t accentRgb = 0x71717A;
+    bool hasGlow = false;
+};
+
+ModeAccentStyle GetModeAccentStyle(int mode, bool lightTaskbar) {
+    switch (static_cast<PowerModeState>(mode)) {
+        case PowerModeState::Quiet:
+            return { lightTaskbar ? 0x0284C7u : 0x38BDF8u, true };
+        case PowerModeState::Balance:
+            return { lightTaskbar ? 0x2563EBu : 0xE4E4E7u, true };
+        case PowerModeState::Performance:
+            return { lightTaskbar ? 0xDC2626u : 0xEF4444u, true };
+        case PowerModeState::Extreme:
+            return { lightTaskbar ? 0x9333EAu : 0xA855F7u, true };
+        case PowerModeState::Custom:
+            return { lightTaskbar ? 0x0D9488u : 0x14B8A6u, true };
+        default:
+            return { 0x71717Au, false };
+    }
+}
+
+HICON CreateIconFromBgraPixels(int size, const uint32_t* pixels) {
+    if (size < 16 || !pixels) return nullptr;
 
     BITMAPV5HEADER bi{};
     bi.bV5Size = sizeof(BITMAPV5HEADER);
@@ -152,12 +181,38 @@ HICON CreateBorderlessTrayIcon(int size) {
         return nullptr;
     }
 
-    bool lightTaskbar = IsTaskbarLightTheme();
-    uint8_t r = lightTaskbar ? 24 : 244;
-    uint8_t g = lightTaskbar ? 24 : 244;
-    uint8_t b = lightTaskbar ? 27 : 245;
+    memcpy(bits, pixels, static_cast<size_t>(size) * static_cast<size_t>(size) * sizeof(uint32_t));
 
-    uint32_t* px = static_cast<uint32_t*>(bits);
+    HBITMAP maskBmp = CreateBitmap(size, size, 1, 1, nullptr);
+    ICONINFO ii{};
+    ii.fIcon = TRUE;
+    ii.hbmMask = maskBmp;
+    ii.hbmColor = colorBmp;
+    HICON icon = (maskBmp != nullptr) ? CreateIconIndirect(&ii) : nullptr;
+
+    if (maskBmp) DeleteObject(maskBmp);
+    DeleteObject(colorBmp);
+    return icon;
+}
+
+HICON CreateLAndDotTrayIcon(int size, bool accentStyle, int mode) {
+    if (size < 16) size = 16;
+    if (size > 128) size = 128;
+
+    const bool lightTaskbar = IsTaskbarLightTheme();
+    uint32_t rgb = lightTaskbar ? 0x18181Bu : 0xF4F4F5u;
+    bool withGlow = false;
+    if (accentStyle) {
+        ModeAccentStyle pal = GetModeAccentStyle(mode, lightTaskbar);
+        rgb = pal.accentRgb;
+        withGlow = pal.hasGlow;
+    }
+
+    const uint8_t r = static_cast<uint8_t>((rgb >> 16) & 0xFFu);
+    const uint8_t g = static_cast<uint8_t>((rgb >> 8) & 0xFFu);
+    const uint8_t b = static_cast<uint8_t>(rgb & 0xFFu);
+
+    uint32_t pixels[128 * 128]{};
     const float invSize = 1.0f / static_cast<float>(size);
 
     // Borderless "L" + dot matching TrayLLT silhouette without outer box.
@@ -169,6 +224,14 @@ HICON CreateBorderlessTrayIcon(int size) {
     const float dotX   = 0.72f;
     const float dotY   = 0.25f;
     const float dotR   = 0.115f;
+    const float glowReach = 0.16f;
+
+    auto shapeSdf = [&](float nx, float ny) -> float {
+        float dVert  = DistPointToSeg(nx, ny, left, top, left, bottom) - strokeR;
+        float dHoriz = DistPointToSeg(nx, ny, left, bottom, right, bottom) - strokeR;
+        float dDot   = std::hypotf(nx - dotX, ny - dotY) - dotR;
+        return std::min(dVert, std::min(dHoriz, dDot));
+    };
 
     for (int y = 0; y < size; ++y) {
         for (int x = 0; x < size; ++x) {
@@ -177,32 +240,68 @@ HICON CreateBorderlessTrayIcon(int size) {
                 float ny = (static_cast<float>(y) + (static_cast<float>(sy) + 0.5f) * 0.25f) * invSize;
                 for (int sx = 0; sx < 4; ++sx) {
                     float nx = (static_cast<float>(x) + (static_cast<float>(sx) + 0.5f) * 0.25f) * invSize;
-                    float dVert  = DistPointToSeg(nx, ny, left, top, left, bottom);
-                    float dHoriz = DistPointToSeg(nx, ny, left, bottom, right, bottom);
-                    float dDot   = std::hypotf(nx - dotX, ny - dotY);
-                    if (dVert <= strokeR || dHoriz <= strokeR || dDot <= dotR) {
+                    if (shapeSdf(nx, ny) <= 0.0f) {
                         ++hits;
                     }
                 }
             }
-            uint8_t alpha = static_cast<uint8_t>((hits * 255 + 8) / 16);
-            px[y * size + x] = (static_cast<uint32_t>(alpha) << 24) |
-                               (static_cast<uint32_t>(r) << 16) |
-                               (static_cast<uint32_t>(g) << 8) |
-                               static_cast<uint32_t>(b);
+
+            float fgA = static_cast<float>(hits) * (1.0f / 16.0f);
+            float outA = fgA;
+            if (withGlow && fgA < 1.0f) {
+                float cx = (static_cast<float>(x) + 0.5f) * invSize;
+                float cy = (static_cast<float>(y) + 0.5f) * invSize;
+                float sdf = shapeSdf(cx, cy);
+                if (sdf > 0.0f && sdf < glowReach) {
+                    float edgeDist = 0.5f - std::max(std::fabs(cx - 0.5f), std::fabs(cy - 0.5f));
+                    float edgeFade = std::clamp(edgeDist / 0.10f, 0.0f, 1.0f);
+                    float t = 1.0f - (sdf / glowReach);
+                    float glowA = (lightTaskbar ? 0.28f : 0.42f) * t * t * edgeFade;
+                    outA = fgA + glowA * (1.0f - fgA);
+                }
+            }
+
+            uint8_t alpha = static_cast<uint8_t>(std::clamp(std::lround(outA * 255.0f), 0L, 255L));
+            pixels[y * size + x] = (static_cast<uint32_t>(alpha) << 24) |
+                                   (static_cast<uint32_t>(r) << 16) |
+                                   (static_cast<uint32_t>(g) << 8) |
+                                   static_cast<uint32_t>(b);
         }
     }
 
-    HBITMAP maskBmp = CreateBitmap(size, size, 1, 1, nullptr);
-    ICONINFO ii{};
-    ii.fIcon = TRUE;
-    ii.hbmMask = maskBmp;
-    ii.hbmColor = colorBmp;
-    HICON icon = CreateIconIndirect(&ii);
+    return CreateIconFromBgraPixels(size, pixels);
+}
 
-    DeleteObject(maskBmp);
-    DeleteObject(colorBmp);
-    return icon;
+// PR #1 (2A) opaque 5x7 glyphs remain distinct at small notification-area sizes.
+HICON CreateLetterBadgeTrayIcon(int mode) {
+    struct Glyph {
+        uint32_t color;
+        uint8_t rows[7];
+    };
+    Glyph glyph{ 0xFF666666u, { 14, 17, 1, 6, 4, 0, 4 } };
+    switch (static_cast<PowerModeState>(mode)) {
+        case PowerModeState::Quiet:       glyph = { 0xFF16803Cu, { 14, 17, 17, 17, 21, 18, 13 } }; break;
+        case PowerModeState::Balance:     glyph = { 0xFF245DC1u, { 30, 17, 17, 30, 17, 17, 30 } }; break;
+        case PowerModeState::Performance: glyph = { 0xFFC62828u, { 30, 17, 17, 30, 16, 16, 16 } }; break;
+        case PowerModeState::Extreme:     glyph = { 0xFF7935ADu, { 31, 16, 16, 30, 16, 16, 31 } }; break;
+        case PowerModeState::Custom:      glyph = { 0xFF087E8Bu, { 15, 16, 16, 16, 16, 16, 15 } }; break;
+        default: break;
+    }
+
+    uint32_t pixels[32 * 32]{};
+    std::fill_n(pixels, 32 * 32, glyph.color);
+    for (int y = 0; y < 28; ++y) {
+        for (int x = 0; x < 20; ++x) {
+            if ((glyph.rows[y / 4] & (16 >> (x / 4))) != 0) {
+                pixels[(y + 2) * 32 + 6 + x] = 0xFFFFFFFFu;
+            }
+        }
+    }
+    return CreateIconFromBgraPixels(32, pixels);
+}
+
+HICON CreateBorderlessTrayIcon(int size) {
+    return CreateLAndDotTrayIcon(size, false, -1);
 }
 
 void EnableDarkMenus() {
@@ -241,9 +340,6 @@ LRESULT CALLBACK ContextMenuMouseProc(int nCode, WPARAM wParam, LPARAM lParam) {
     return CallNextHookEx(nullptr, nCode, wParam, lParam);
 }
 
-constexpr UINT WM_ITS_CHANGED = WM_APP + 31;
-constexpr UINT_PTR kConfirmMode = 112;
-
 void CALLBACK SliderChanged(void* context, BOOLEAN) {
     PostMessageW(static_cast<HWND>(context), WM_ITS_CHANGED, 0, 0);
 }
@@ -260,13 +356,17 @@ void StopSliderWatch(AppState& app) {
 void WatchSlider(AppState& app) {
     StopSliderWatch(app);
     if (!app.features.Capabilities().useThinkBookIts ||
-        RegOpenKeyExW(HKEY_LOCAL_MACHINE, app.features.Capabilities().legacyIts ? kLegacySlider : kItsSlider, 0, KEY_NOTIFY, &app.slider) != ERROR_SUCCESS)
+        RegOpenKeyExW(HKEY_LOCAL_MACHINE,
+                      app.features.Capabilities().legacyIts ? kLegacySlider : kItsSlider,
+                      0, KEY_NOTIFY, &app.slider) != ERROR_SUCCESS) {
         return;
+    }
     app.changed = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     if (!app.changed ||
         RegNotifyChangeKeyValue(app.slider, FALSE, REG_NOTIFY_CHANGE_LAST_SET, app.changed, TRUE) != ERROR_SUCCESS ||
-        !RegisterWaitForSingleObject(&app.wait, app.changed, SliderChanged, app.hwnd, INFINITE, WT_EXECUTEONLYONCE))
+        !RegisterWaitForSingleObject(&app.wait, app.changed, SliderChanged, app.hwnd, INFINITE, WT_EXECUTEONLYONCE)) {
         StopSliderWatch(app);
+    }
 }
 
 void RefreshHardwareListeners(AppState& app, bool driverReopened = false) {
@@ -278,47 +378,13 @@ void RefreshHardwareListeners(AppState& app, bool driverReopened = false) {
     app.listeners.Start(app.hwnd, !app.features.Capabilities().useThinkBookIts);
 }
 
-// Opaque 5x7 glyphs remain distinct at small notification-area sizes.
-HICON MakeModeIcon(int mode) {
-    struct Glyph { DWORD color; BYTE rows[7]; };
-    Glyph glyph{0xff666666, {14,17,1,6,4,0,4}};
-    switch (static_cast<PowerModeState>(mode)) {
-        case PowerModeState::Quiet:       glyph = {0xff16803c, {14,17,17,17,21,18,13}}; break;
-        case PowerModeState::Balance:     glyph = {0xff245dc1, {30,17,17,30,17,17,30}}; break;
-        case PowerModeState::Performance: glyph = {0xffc62828, {30,17,17,30,16,16,16}}; break;
-        case PowerModeState::Extreme:     glyph = {0xff7935ad, {31,16,16,30,16,16,31}}; break;
-        case PowerModeState::Custom:      glyph = {0xff087e8b, {15,16,16,16,16,16,15}}; break;
-        default: break;
-    }
-    BITMAPINFO info{};
-    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-    info.bmiHeader.biWidth = 32;
-    info.bmiHeader.biHeight = -32; // top-down
-    info.bmiHeader.biPlanes = 1;
-    info.bmiHeader.biBitCount = 32;
-    void* bits = nullptr;
-    HBITMAP image = CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
-    if (!image) return nullptr;
-    auto* pixels = static_cast<DWORD*>(bits);
-    std::fill_n(pixels, 32 * 32, glyph.color);
-    for (int y = 0; y < 28; ++y)
-        for (int x = 0; x < 20; ++x)
-            if (glyph.rows[y / 4] & (16 >> (x / 4)))
-                pixels[(y + 2) * 32 + 6 + x] = 0xffffffff;
-    BYTE mask[128]{};
-    ICONINFO icon{TRUE, 0, 0, CreateBitmap(32, 32, 1, 1, mask), image};
-    HICON result = icon.hbmMask ? CreateIconIndirect(&icon) : nullptr;
-    if (icon.hbmMask) DeleteObject(icon.hbmMask);
-    DeleteObject(image);
-    return result;
-}
-
 void RebuildTrayIcon(AppState& app) {
     HICON newIcon = CreateBorderlessTrayIcon(GetSystemMetrics(SM_CXSMICON));
     if (newIcon) {
         if (app.trayIcon) DestroyIcon(app.trayIcon);
         app.trayIcon = newIcon;
     }
+    app.renderedMode = -99;
 }
 
 void WriteConsoleLine(HANDLE hOut, const wchar_t* text) {
@@ -362,7 +428,7 @@ void RefreshModeChecks(AppState& app) {
     const auto& caps = app.features.Capabilities();
     bool changed = false;
     for (int i = 0; i < caps.powerModeCount; ++i) {
-        const UINT id = IDM_MODE_NOW + i + 1;
+        const UINT id = IDM_MODE_NOW + static_cast<UINT>(i) + 1u;
         const UINT state = GetMenuState(menu, id, MF_BYCOMMAND);
         if (state == static_cast<UINT>(-1)) continue;
         const bool selected = app.snap.powerModeKnown && caps.powerModes[i] == app.snap.powerMode;
@@ -375,8 +441,9 @@ void RefreshModeChecks(AppState& app) {
     // Refresh visible native popups without closing the menu or moving focus.
     HWND popup = nullptr;
     while ((popup = FindWindowExW(nullptr, popup, L"#32768", nullptr)) != nullptr) {
-        if (GetWindowThreadProcessId(popup, nullptr) == GetCurrentThreadId())
+        if (GetWindowThreadProcessId(popup, nullptr) == GetCurrentThreadId()) {
             InvalidateRect(popup, nullptr, TRUE);
+        }
     }
 }
 
@@ -388,12 +455,22 @@ void UpdateTrayIcon(AppState& app, bool modifyOnly) {
     nid.uID = kTrayIconId;
     nid.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE;
     nid.uCallbackMessage = WM_TRAYICON;
+
     const int mode = app.snap.powerModeKnown ? static_cast<int>(app.snap.powerMode) : -1;
-    if (app.cfg.showModeIcon && app.features.Capabilities().powerMode) {
-        if (app.renderedMode != mode) {
-            if (app.modeIcon) DestroyIcon(app.modeIcon);
-            app.modeIcon = MakeModeIcon(mode);
+    const TrayIconStyle style = app.cfg.trayIconStyle;
+    const bool lightTheme = IsTaskbarLightTheme();
+    if (style != TrayIconStyle::Monochrome && app.features.Capabilities().powerMode) {
+        if (app.renderedMode != mode || app.renderedStyle != style || app.renderedLightTheme != lightTheme || !app.modeIcon) {
+            if (app.modeIcon) {
+                DestroyIcon(app.modeIcon);
+                app.modeIcon = nullptr;
+            }
+            app.modeIcon = (style == TrayIconStyle::LetterBadge)
+                ? CreateLetterBadgeTrayIcon(mode)
+                : CreateLAndDotTrayIcon(GetSystemMetrics(SM_CXSMICON), true, mode);
             app.renderedMode = mode;
+            app.renderedStyle = style;
+            app.renderedLightTheme = lightTheme;
         }
         nid.hIcon = app.modeIcon ? app.modeIcon : app.trayIcon;
     } else {
@@ -409,7 +486,8 @@ void UpdateTrayIcon(AppState& app, bool modifyOnly) {
 
     if (app.features.Capabilities().powerMode) {
         swprintf_s(nid.szTip, 128, L"TrayLLT | %ls | FnLock: %ls | SmartFn: %ls",
-                   app.snap.powerModeKnown ? FeatureManager::PowerModeLabel(app.snap.powerMode) : L"Unknown", fnStr, smartStr);
+                   app.snap.powerModeKnown ? FeatureManager::PowerModeLabel(app.snap.powerMode) : L"Unknown",
+                   fnStr, smartStr);
     } else {
         swprintf_s(nid.szTip, 128, L"TrayLLT | FnLock: %ls | SmartFn: %ls", fnStr, smartStr);
     }
@@ -485,7 +563,7 @@ void FormatProbeSummary(AppState& app, wchar_t* outBuf, size_t cap, bool include
                tpBackend,
                c.fnLock ? (s.fnLockOn ? L"On" : L"Off") : L"Unsupported",
                c.winKeyLock ? (s.winKeyLocked ? L"Locked" : L"Unlocked") : L"Unsupported",
-               !c.powerMode ? L"Unsupported" : s.powerModeKnown ? FeatureManager::PowerModeLabel(s.powerMode) : L"Unknown",
+               !c.powerMode ? L"Unsupported" : (s.powerModeKnown ? FeatureManager::PowerModeLabel(s.powerMode) : L"Unknown"),
                c.powerModeCount,
                c.batteryMode ? FeatureManager::BatteryModeLabel(s.batteryMode) : L"Unsupported",
                c.nightCharge ? (s.nightChargeOn ? L"On" : L"Off") : L"Unsupported",
@@ -709,19 +787,20 @@ void HandleFlyoutSelectOption(void* user, FlyoutRowId id, int optionValue) {
 
 int PowerSource() {
     SYSTEM_POWER_STATUS status{};
-    return GetSystemPowerStatus(&status) && status.ACLineStatus <= 1 ? status.ACLineStatus : -1;
+    return (GetSystemPowerStatus(&status) && status.ACLineStatus <= 1) ? static_cast<int>(status.ACLineStatus) : -1;
 }
 
 void ReadSlider(AppState& app) {
     auto& snap = app.snap;
     const auto previous = snap.powerMode;
+    const bool wasKnown = snap.powerModeKnown;
     snap.powerModeKnown = app.features.GetPowerMode(snap.powerMode);
     if (snap.powerModeKnown) {
         if (app.requestedMode == static_cast<int>(snap.powerMode)) {
             app.requestedMode = -1;
             KillTimer(app.hwnd, kConfirmMode);
         }
-        if (previous != snap.powerMode) {
+        if (!wasKnown || previous != snap.powerMode) {
             app.features.SyncWindowsPowerMode(snap.powerMode, app.cfg.syncWindowsPowerMode);
             ShowAppOsd(app, IconForPowerMode(snap.powerMode), FeatureManager::PowerModeLabel(snap.powerMode));
         }
@@ -731,7 +810,7 @@ void ReadSlider(AppState& app) {
 }
 
 bool Allowed(const AppState& app, int source, PowerModeState mode) {
-    return source == 1 || app.cfg.allowAllPowerModesOnBattery ||
+    return source != 0 || app.cfg.allowAllPowerModesOnBattery ||
            mode == PowerModeState::Quiet || mode == PowerModeState::Balance;
 }
 
@@ -739,7 +818,7 @@ void ApplySource(AppState& app, bool force = false) {
     int source = PowerSource();
     if (source < 0 || (!force && app.lastSource == source)) return;
     app.lastSource = source;
-    app.snap.acConnected = source == 1;
+    app.snap.acConnected = (source == 1);
     app.flyout.UpdateState(app.snap, app.cfg, app.engine.IsOverridden(), app.engine.IsDriverConnected());
     int target = source ? app.cfg.acDefault : app.cfg.batteryDefault;
     const auto& caps = app.features.Capabilities();
@@ -747,9 +826,9 @@ void ApplySource(AppState& app, bool force = false) {
         auto mode = caps.powerModes[i];
         if (target != static_cast<int>(mode) || !Allowed(app, source, mode)) continue;
         PowerModeState current{};
-        if (!app.features.GetPowerMode(current) || current != mode || app.requestedMode >= 0)
+        if (!app.features.GetPowerMode(current) || current != mode || app.requestedMode >= 0) {
             HandleFlyoutSelectOption(&app, FlyoutRowId::PowerMode, target);
-        else {
+        } else {
             app.snap.powerMode = current;
             app.snap.powerModeKnown = true;
             UpdateTrayIcon(app, true);
@@ -758,33 +837,20 @@ void ApplySource(AppState& app, bool force = false) {
     }
 }
 
-void AppendModeMenus(AppState& app, HMENU menu, HMENU& currentMenu) {
+HMENU BuildModeSubmenu(const AppState& app, UINT base, int selected, int sourceFilter, bool includeUnchanged) {
     const auto& caps = app.features.Capabilities();
-    if (!caps.powerMode) return;
-    int source = PowerSource();
-    AppendMenuW(menu, MF_GRAYED, 0, source == 1 ? L"Plugged in" : source == 0 ? L"On battery" : L"Power source unknown");
-    auto add = [&](UINT base, const wchar_t* title, int selected, int power) {
-        HMENU sub = CreatePopupMenu();
-        if (!sub) return;
-        if (base != IDM_MODE_NOW)
-            AppendMenuW(sub, selected == -1 ? MF_CHECKED : MF_STRING, base, L"Unchanged");
-        for (int i = 0; i < caps.powerModeCount; ++i) {
-            auto mode = caps.powerModes[i];
-            UINT flags = selected == static_cast<int>(mode) ? MF_CHECKED : MF_STRING;
-            if (!Allowed(app, power, mode)) flags |= MF_GRAYED;
-            AppendMenuW(sub, flags, base + i + 1, FeatureManager::PowerModeLabel(mode));
-        }
-        if (!AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(sub), title)) {
-            DestroyMenu(sub);
-            return;
-        }
-        if (base == IDM_MODE_NOW) currentMenu = sub;
-    };
-    add(IDM_MODE_NOW, L"Switch mode", app.snap.powerModeKnown ? static_cast<int>(app.snap.powerMode) : -1, source);
-    add(IDM_MODE_BATTERY, L"Battery default", app.cfg.batteryDefault, 0);
-    add(IDM_MODE_AC, L"Plugged-in default", app.cfg.acDefault, 1);
-    AppendMenuW(menu, app.cfg.showModeIcon ? MF_CHECKED : MF_STRING, IDM_MODE_ICON, L"Show mode on tray icon");
-    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    HMENU sub = CreatePopupMenu();
+    if (!sub) return nullptr;
+    if (includeUnchanged) {
+        AppendMenuW(sub, MF_STRING | (selected == -1 ? MF_CHECKED : MF_UNCHECKED), base, L"Unchanged");
+    }
+    for (int i = 0; i < caps.powerModeCount; ++i) {
+        PowerModeState mode = caps.powerModes[i];
+        UINT flags = MF_STRING | (selected == static_cast<int>(mode) ? MF_CHECKED : MF_UNCHECKED);
+        if (!Allowed(app, sourceFilter, mode)) flags |= MF_GRAYED;
+        AppendMenuW(sub, flags, base + static_cast<UINT>(i) + 1u, FeatureManager::PowerModeLabel(mode));
+    }
+    return sub;
 }
 
 void ShowContextMenu(AppState& app, POINT pt) {
@@ -800,8 +866,49 @@ void ShowContextMenu(AppState& app, POINT pt) {
 
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 
+    const auto& caps = app.features.Capabilities();
+    const int source = PowerSource();
     HMENU currentMenu = nullptr;
-    AppendModeMenus(app, menu, currentMenu);
+    if (caps.powerMode) {
+        int currentModeVal = app.snap.powerModeKnown ? static_cast<int>(app.snap.powerMode) : -1;
+        if (HMENU switchSub = BuildModeSubmenu(app, IDM_MODE_NOW, currentModeVal, source, false)) {
+            if (AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(switchSub), L"Switch Mode")) {
+                currentMenu = switchSub;
+            } else {
+                DestroyMenu(switchSub);
+            }
+        }
+    }
+
+    if (HMENU powOptSub = CreatePopupMenu()) {
+        if (caps.powerMode) {
+            AppendMenuW(powOptSub, MF_STRING | MF_GRAYED, 0,
+                        source == 1 ? L"Plugged in" : (source == 0 ? L"On battery" : L"Power source unknown"));
+            if (HMENU batSub = BuildModeSubmenu(app, IDM_MODE_BATTERY, app.cfg.batteryDefault, 0, true)) {
+                if (!AppendMenuW(powOptSub, MF_POPUP, reinterpret_cast<UINT_PTR>(batSub), L"Battery Default")) {
+                    DestroyMenu(batSub);
+                }
+            }
+            if (HMENU acSub = BuildModeSubmenu(app, IDM_MODE_AC, app.cfg.acDefault, 1, true)) {
+                if (!AppendMenuW(powOptSub, MF_POPUP, reinterpret_cast<UINT_PTR>(acSub), L"Plugged-in Default")) {
+                    DestroyMenu(acSub);
+                }
+            }
+            AppendMenuW(powOptSub, MF_SEPARATOR, 0, nullptr);
+        }
+        AppendMenuW(powOptSub, MF_STRING | (app.cfg.syncWindowsPowerMode ? MF_CHECKED : MF_UNCHECKED),
+                    IDM_SYNC_WIN_POWER, L"Sync Windows Power Mode");
+        AppendMenuW(powOptSub, MF_STRING | (app.cfg.allowAllPowerModesOnBattery ? MF_CHECKED : MF_UNCHECKED),
+                    IDM_ALLOW_BATT_PERF, L"Allow Performance on Battery");
+        if (caps.powerMode) {
+            AppendMenuW(powOptSub, MF_SEPARATOR, 0, nullptr);
+            AppendMenuW(powOptSub, MF_STRING, IDM_MODE_INFO, L"Power Mode Diagnostics...");
+        }
+        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(powOptSub), L"Power Options");
+    }
+
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+
     if (HMENU smartSub = CreatePopupMenu()) {
         AppendMenuW(smartSub, MF_STRING | (app.cfg.smartFnEnabled ? MF_CHECKED : MF_UNCHECKED),
                     IDM_ENABLE_SMART, L"Enable Smart Fn Lock");
@@ -844,21 +951,28 @@ void ShowContextMenu(AppState& app, POINT pt) {
         AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(osdSub), L"Notifications");
     }
 
-    if (HMENU powOptSub = CreatePopupMenu()) {
-        AppendMenuW(powOptSub, MF_STRING | (app.cfg.syncWindowsPowerMode ? MF_CHECKED : MF_UNCHECKED),
-                    IDM_SYNC_WIN_POWER, L"Sync Windows Power Mode");
-        AppendMenuW(powOptSub, MF_STRING | (app.cfg.allowAllPowerModesOnBattery ? MF_CHECKED : MF_UNCHECKED),
-                    IDM_ALLOW_BATT_PERF, L"Allow Performance on Battery");
-        AppendMenuW(powOptSub, MF_STRING, IDM_MODE_INFO, L"Power mode diagnostics...");
-        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(powOptSub), L"Power Options");
+    if (caps.powerMode) {
+        if (HMENU traySub = CreatePopupMenu()) {
+            AppendMenuW(traySub, MF_STRING, IDM_TRAY_ICON_MONO, L"Monochrome (Off)");
+            AppendMenuW(traySub, MF_STRING, IDM_TRAY_ICON_ACCENT, L"Accent");
+            AppendMenuW(traySub, MF_STRING, IDM_TRAY_ICON_BADGE, L"Letter Badge");
+            UINT radioSel = (app.cfg.trayIconStyle == TrayIconStyle::Accent) ? IDM_TRAY_ICON_ACCENT
+                : (app.cfg.trayIconStyle == TrayIconStyle::LetterBadge) ? IDM_TRAY_ICON_BADGE
+                : IDM_TRAY_ICON_MONO;
+            CheckMenuRadioItem(traySub, IDM_TRAY_ICON_MONO, IDM_TRAY_ICON_BADGE, radioSel, MF_BYCOMMAND);
+            AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(traySub), L"Tray Icon");
+        }
     }
 
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, IDM_PROBE_DIALOG, L"Hardware Probe && Benchmark...");
     AppendMenuW(menu, MF_STRING, IDM_RUN_ONBOARDING, L"Setup Assistant...");
     AppendMenuW(menu, MF_STRING | (IsRunAtStartupEnabled() ? MF_CHECKED : MF_UNCHECKED),
                 IDM_RUN_STARTUP, L"Run at Windows Startup");
-    AppendMenuW(menu, MF_STRING, IDM_OPEN_INI, L"Open Config (TrayLLT.ini)");
+    if (HMENU advSub = CreatePopupMenu()) {
+        AppendMenuW(advSub, MF_STRING, IDM_PROBE_DIALOG, L"Hardware Probe && Benchmark...");
+        AppendMenuW(advSub, MF_STRING, IDM_OPEN_INI, L"Open Config (TrayLLT.ini)");
+        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(advSub), L"Advanced");
+    }
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, IDM_ABOUT_DIALOG, L"About TrayLLT");
     AppendMenuW(menu, MF_STRING, IDM_EXIT, L"Exit");
@@ -890,22 +1004,27 @@ void HandleOpenSettingsMenu(void* user, POINT screenPt) {
 
 void HandleMenuCommand(AppState& app, UINT cmdId) {
     if (cmdId >= IDM_MODE_NOW && cmdId < IDM_MODE_AC + 10) {
-        UINT base = cmdId >= IDM_MODE_AC ? IDM_MODE_AC :
-                    cmdId >= IDM_MODE_BATTERY ? IDM_MODE_BATTERY : IDM_MODE_NOW;
+        UINT base = (cmdId >= IDM_MODE_AC) ? IDM_MODE_AC
+            : (cmdId >= IDM_MODE_BATTERY) ? IDM_MODE_BATTERY : IDM_MODE_NOW;
         int index = static_cast<int>(cmdId - base) - 1;
         const auto& caps = app.features.Capabilities();
         if (index >= caps.powerModeCount) return;
-        int mode = index < 0 ? -1 : static_cast<int>(caps.powerModes[index]);
+        int mode = (index < 0) ? -1 : static_cast<int>(caps.powerModes[index]);
         if (base == IDM_MODE_NOW) {
-            if (mode >= 0) HandleFlyoutSelectOption(&app, FlyoutRowId::PowerMode, mode);
+            if (mode >= 0) {
+                HandleFlyoutSelectOption(&app, FlyoutRowId::PowerMode, mode);
+            }
         } else {
-            bool ac = base == IDM_MODE_AC;
+            bool ac = (base == IDM_MODE_AC);
             (ac ? app.cfg.acDefault : app.cfg.batteryDefault) = mode;
             SaveConfig(app.cfg);
-            if (PowerSource() == static_cast<int>(ac)) ApplySource(app, true);
+            if (PowerSource() == static_cast<int>(ac)) {
+                ApplySource(app, true);
+            }
         }
         return;
     }
+
     switch (cmdId) {
         case IDM_MODE_INFO: {
             wchar_t text[512]{};
@@ -913,14 +1032,19 @@ void HandleMenuCommand(AppState& app, UINT cmdId) {
             wcscat_s(text, 512, app.features.Capabilities().useThinkBookIts
                 ? L"\r\nEnergyDrv key listener: off (Lenovo handles Fn+Q)"
                 : L"\r\nEnergyDrv key listener: enabled");
-            MessageBoxW(app.hwnd, text, L"TrayLLT - Power mode diagnostics", MB_OK | MB_ICONINFORMATION);
-            return;
+            MessageBoxW(app.hwnd, text, L"TrayLLT - Power Mode Diagnostics", MB_OK | MB_ICONINFORMATION);
+            break;
         }
-        case IDM_MODE_ICON:
-            app.cfg.showModeIcon = !app.cfg.showModeIcon;
+        case IDM_TRAY_ICON_MONO:
+        case IDM_TRAY_ICON_ACCENT:
+        case IDM_TRAY_ICON_BADGE:
+            app.cfg.trayIconStyle = (cmdId == IDM_TRAY_ICON_ACCENT) ? TrayIconStyle::Accent
+                : (cmdId == IDM_TRAY_ICON_BADGE) ? TrayIconStyle::LetterBadge
+                : TrayIconStyle::Monochrome;
+            app.renderedMode = -99;
             SaveConfig(app.cfg);
             UpdateTrayIcon(app, true);
-            return;
+            break;
         case IDM_OPEN_PANEL: {
             POINT pt{};
             GetCursorPos(&pt);
@@ -1112,11 +1236,11 @@ void HandleUtilityEvent(AppState& app, int32_t val) {
 }
 
 void HandleThermalEvent(AppState& app, int32_t rawMode) {
-    PowerModeState mode = PowerModeState::Balance;
     if (app.features.Capabilities().useThinkBookIts) {
         ReadSlider(app);
         return;
     }
+    PowerModeState mode = PowerModeState::Balance;
     switch (rawMode - 1) {
         case 0:   mode = PowerModeState::Quiet; break;
         case 1:   mode = PowerModeState::Balance; break;
@@ -1272,8 +1396,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             if (wParam == kConfirmMode) {
                 KillTimer(hwnd, kConfirmMode);
                 ReadSlider(*g_app);
-                if (g_app->requestedMode >= 0)
+                if (g_app->requestedMode >= 0) {
                     ShowAppOsd(*g_app, OsdIcon::Warning, L"Mode change not confirmed");
+                }
                 g_app->requestedMode = -1;
                 return 0;
             }
@@ -1298,8 +1423,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 UpdateTrayIcon(*g_app, true);
             }
             if (wParam == PBT_APMPOWERSTATUSCHANGE || wParam == PBT_APMRESUMEAUTOMATIC ||
-                wParam == PBT_APMRESUMESUSPEND)
+                wParam == PBT_APMRESUMESUSPEND) {
                 ApplySource(*g_app);
+            }
             return TRUE;
 
         case WM_QUERYENDSESSION:
@@ -1307,6 +1433,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
         case WM_ENDSESSION:
             if (wParam) {
+                StopSliderWatch(*g_app);
                 g_app->listeners.Stop();
                 g_app->engine.Stop();
                 RemoveTrayIcon(*g_app);
@@ -1318,6 +1445,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 UnhookWindowsHookEx(g_app->kbHook);
                 g_app->kbHook = nullptr;
             }
+            StopSliderWatch(*g_app);
             g_app->listeners.Stop();
             g_app->engine.Stop();
             g_app->about.Shutdown();
@@ -1523,9 +1651,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
     app.flyout.Shutdown();
     app.osd.Shutdown();
     RemoveTrayIcon(app);
-    if (app.modeIcon) DestroyIcon(app.modeIcon);
     app.wmi.Disconnect();
 
+    if (app.modeIcon) DestroyIcon(app.modeIcon);
     if (app.trayIcon) DestroyIcon(app.trayIcon);
     g_app = nullptr;
 

@@ -1,13 +1,12 @@
 #include "features.h"
 
-#include <initializer_list>
 #include <winsvc.h>
 #include <mmdeviceapi.h>
 #include <endpointvolume.h>
 #include <powrprof.h>
 #include <tlhelp32.h>
-#include <cwchar>
 #include <cstring>
+#include <cwchar>
 #include <cwctype>
 
 namespace {
@@ -102,24 +101,27 @@ bool IsBatteryPresentNow() {
 // Lenovo has shipped numeric values as both integers and strings.
 int SliderValue(const wchar_t* key, const wchar_t* name) {
     wchar_t buffer[32]{};
-    DWORD size = sizeof(buffer), type = 0;
+    DWORD size = sizeof(buffer);
+    DWORD type = 0;
     if (RegGetValueW(HKEY_LOCAL_MACHINE, key, name,
-            RRF_RT_REG_DWORD | RRF_RT_REG_QWORD | RRF_RT_REG_SZ,
-            &type, buffer, &size) != ERROR_SUCCESS) return -1;
+                     RRF_RT_REG_DWORD | RRF_RT_REG_QWORD | RRF_RT_REG_SZ,
+                     &type, buffer, &size) != ERROR_SUCCESS) {
+        return -1;
+    }
     if (type == REG_SZ) {
         wchar_t* end = nullptr;
         long value = wcstol(buffer, &end, 10);
-        return end != buffer && *end == 0 && value >= 0 ? static_cast<int>(value) : -1;
+        return (end != buffer && *end == L'\0' && value >= 0) ? static_cast<int>(value) : -1;
     }
     uint64_t value = 0;
     if (size != 4 && size != 8) return -1;
     memcpy(&value, buffer, size);
-    return value <= INT32_MAX ? static_cast<int>(value) : -1;
+    return (value <= INT32_MAX) ? static_cast<int>(value) : -1;
 }
 
 const wchar_t* CurrentField() {
     int flags = SliderValue(kItsSlider, L"ITS_FN_Capability");
-    return flags >= 0 && (flags & 16) ? L"ITS_CurrentSettingV" : L"ITS_CurrentSetting";
+    return (flags >= 0 && (flags & 16) != 0) ? L"ITS_CurrentSettingV" : L"ITS_CurrentSetting";
 }
 
 bool ReadItsMode(PowerModeState& mode, bool legacy) {
@@ -133,21 +135,24 @@ bool ReadItsMode(PowerModeState& mode, bool legacy) {
         setting = SliderValue(kItsSlider, CurrentField());
     }
     switch (setting) {
-        case 0: mode = PowerModeState::Balance; return true;
-        case 1: mode = PowerModeState::Quiet; return true;
+        case 0: mode = PowerModeState::Balance;     return true;
+        case 1: mode = PowerModeState::Quiet;       return true;
         case 3: mode = PowerModeState::Performance; return true;
-        case 4: mode = PowerModeState::Extreme; return true;
+        case 4: mode = PowerModeState::Extreme;     return true;
         default: return false;
     }
 }
 
 bool RequestItsMode(PowerModeState mode, bool legacy) {
-    DWORD command;
+    DWORD command = 0;
     switch (mode) {
-        case PowerModeState::Balance: command = legacy ? 135 : 163; break;
-        case PowerModeState::Quiet: command = legacy ? 146 : 164; break;
-        case PowerModeState::Performance: command = legacy ? 148 : 165; break;
-        case PowerModeState::Extreme: if (legacy) return false; command = 172; break;
+        case PowerModeState::Balance:     command = legacy ? 135u : 163u; break;
+        case PowerModeState::Quiet:       command = legacy ? 146u : 164u; break;
+        case PowerModeState::Performance: command = legacy ? 148u : 165u; break;
+        case PowerModeState::Extreme:
+            if (legacy) return false;
+            command = 172u;
+            break;
         default: return false;
     }
     SC_HANDLE manager = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
@@ -158,7 +163,9 @@ bool RequestItsMode(PowerModeState mode, bool legacy) {
     SERVICE_STATUS status{};
     bool accepted = !legacy || mode == PowerModeState::Balance ||
                     ControlService(service, 134, &status) != FALSE;
-    if (accepted) accepted = ControlService(service, command, &status) != FALSE;
+    if (accepted) {
+        accepted = ControlService(service, command, &status) != FALSE;
+    }
     CloseServiceHandle(service);
     return accepted;
 }
@@ -403,17 +410,24 @@ void FeatureManager::DetectCapabilities() {
         caps_.hasCustomToOtherBug = ContainsInsensitive(biosVer, L"K1CN");
     }
 
-    // SMBIOS may only report a machine type (e.g. 21R0). Probe ITS directly.
+    // SMBIOS may only report a machine type (e.g. 21R0). Probe ThinkBook ITS directly.
     PowerModeState probe{};
     if (!caps_.powerMode || !GetPowerMode(probe)) {
         bool legacy = SliderValue(kItsSlider, L"Version") < 8192;
         if (ReadItsMode(probe, legacy)) {
-            caps_.powerMode = caps_.useThinkBookIts = true;
+            caps_.powerMode = true;
+            caps_.useThinkBookIts = true;
             caps_.legacyIts = legacy;
             caps_.powerModeCount = 0;
-            for (auto mode : {PowerModeState::Quiet, PowerModeState::Balance, PowerModeState::Performance})
+            constexpr PowerModeState kLegacyModes[] = {
+                PowerModeState::Quiet, PowerModeState::Balance, PowerModeState::Performance
+            };
+            for (PowerModeState mode : kLegacyModes) {
                 caps_.powerModes[caps_.powerModeCount++] = mode;
-            if (!legacy) caps_.powerModes[caps_.powerModeCount++] = PowerModeState::Extreme;
+            }
+            if (!legacy) {
+                caps_.powerModes[caps_.powerModeCount++] = PowerModeState::Extreme;
+            }
         }
     }
 
@@ -641,16 +655,22 @@ void FeatureManager::DescribePowerMode(wchar_t* text, size_t count) const {
     const wchar_t* backend = caps_.useThinkBookIts
         ? (caps_.legacyIts ? L"LITSSVC" : L"LenovoProcessManagement")
         : (caps_.powerMode ? L"GameZone" : L"Unavailable");
+    const wchar_t* curField = CurrentField();
     swprintf_s(text, count,
-        L"Power mode interface: %ls\r\nPowerSlider version: %d\r\n%ls: %d\r\n"
-        L"Legacy automatic/current: %d / %d\r\n\r\n-1 means missing or unreadable.",
-        backend, SliderValue(kItsSlider, L"Version"), CurrentField(),
-        SliderValue(kItsSlider, CurrentField()), SliderValue(kLegacySlider, L"AutomaticModeSetting"),
-        SliderValue(kLegacySlider, L"CurrentSetting"));
+               L"Power mode interface: %ls\r\nPowerSlider version: %d\r\n%ls: %d\r\n"
+               L"Legacy automatic/current: %d / %d\r\n\r\n-1 means missing or unreadable.",
+               backend,
+               SliderValue(kItsSlider, L"Version"),
+               curField,
+               SliderValue(kItsSlider, curField),
+               SliderValue(kLegacySlider, L"AutomaticModeSetting"),
+               SliderValue(kLegacySlider, L"CurrentSetting"));
 }
 
 bool FeatureManager::GetPowerMode(PowerModeState& outMode) {
-    if (caps_.useThinkBookIts) return ReadItsMode(outMode, caps_.legacyIts);
+    if (caps_.useThinkBookIts) {
+        return ReadItsMode(outMode, caps_.legacyIts);
+    }
     int32_t raw = 0;
     if (!wmi_.CallInt(L"LENOVO_GAMEZONE_DATA", L"GetSmartFanMode", nullptr, 0, L"Data", raw)) {
         return false;
@@ -689,8 +709,9 @@ FeatureSetStatus FeatureManager::SetPowerMode(PowerModeState mode, const AppConf
         return FeatureSetStatus::AcRequired;
     }
 
-    if (caps_.useThinkBookIts)
+    if (caps_.useThinkBookIts) {
         return RequestItsMode(mode, caps_.legacyIts) ? FeatureSetStatus::Ok : FeatureSetStatus::Failed;
+    }
 
     PowerModeState current = PowerModeState::Balance;
     GetPowerMode(current);

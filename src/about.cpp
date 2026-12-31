@@ -18,7 +18,7 @@ constexpr UINT WM_APP_AVATAR_READY = WM_APP + 62;
 constexpr float kAboutClientW = 360.0f;
 constexpr float kAboutClientH = 374.0f;
 
-constexpr wchar_t kAppVersionText[] = L"v0.2.0";
+constexpr wchar_t kAppVersionText[] = L"v0.3.0";
 constexpr wchar_t kAuthorHandle[]   = L"@mitsukinano";
 constexpr wchar_t kRepoSlug[]       = L"mitsukinano/TrayLLT";
 constexpr wchar_t kLicenseText[]    = L"GPL-3.0";
@@ -128,14 +128,14 @@ DWORD WINAPI AvatarSyncWorkerProc(LPVOID param) {
     HWND notifyHwnd = reinterpret_cast<HWND>(param);
 
     HINTERNET hSession = WinHttpOpen(
-        L"TrayLLT/0.2",
+        L"TrayLLT/0.3",
         WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
         WINHTTP_NO_PROXY_NAME,
         WINHTTP_NO_PROXY_BYPASS,
         0);
     if (!hSession) {
         hSession = WinHttpOpen(
-            L"TrayLLT/0.2",
+            L"TrayLLT/0.3",
             WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
             WINHTTP_NO_PROXY_NAME,
             WINHTTP_NO_PROXY_BYPASS,

@@ -731,7 +731,7 @@ void OnboardingWindow::Render() {
         const bool reboot = report_.NeedsReboot();
         const float titleTop = reboot ? 156.0f : 164.0f;
         if (whiteBrush) {
-            rt_->DrawTextW(L"You're all set", 14, heroTitleFmt_,
+            rt_->DrawTextW(L"You're all set.", 15, heroTitleFmt_,
                            D2D1::RectF(40.0f, titleTop, kClientW - 40.0f, titleTop + 34.0f), whiteBrush);
         }
         if (reboot && mutedBrush) {
@@ -908,7 +908,7 @@ void OnboardingWindow::Render() {
                 D2D1_ROUNDED_RECT emptyCard = D2D1::RoundedRect(D2D1::RectF(22.0f, y, 482.0f, y + 50.0f), 8.0f, 8.0f);
                 rt_->FillRoundedRectangle(emptyCard, cardBg);
                 rt_->DrawRoundedRectangle(emptyCard, cardBorder, 1.0f);
-                rt_->DrawTextW(L"No conflicting Lenovo apps detected", 35, bodyCenterFmt_, emptyCard.rect, subTextBrush);
+                rt_->DrawTextW(L"No conflicting Lenovo apps detected.", 36, bodyCenterFmt_, emptyCard.rect, subTextBrush);
                 y += 58.0f;
             }
 
@@ -1141,7 +1141,7 @@ void OnboardingWindow::OnLButtonUpPx(int px, int py) {
 
         case HitSupport:
             ShellExecuteW(hwnd_, L"open", L"https://pcsupport.lenovo.com/", nullptr, nullptr, SW_SHOWNORMAL);
-            wcscpy_s(statusNote_, 128, L"Opened pcsupport.lenovo.com");
+            wcscpy_s(statusNote_, 128, L"Opened pcsupport.lenovo.com.");
             InvalidateRect(hwnd_, nullptr, FALSE);
             break;
 

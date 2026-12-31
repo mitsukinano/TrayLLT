@@ -825,7 +825,7 @@ SoftwareActionResult SetLenovoSoftwareEnabled(SoftwareTarget target, bool enable
     SoftwareActionResult res{};
     const TargetDef* def = FindDef(target);
     if (!def) {
-        wcscpy_s(res.message, 256, L"Unknown target");
+        wcscpy_s(res.message, 256, L"Unknown target.");
         return res;
     }
 
@@ -833,7 +833,7 @@ SoftwareActionResult SetLenovoSoftwareEnabled(SoftwareTarget target, bool enable
 
     SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT | SC_MANAGER_ENUMERATE_SERVICE);
     if (!scm) {
-        wcscpy_s(res.message, 256, L"Failed to open Service Control Manager");
+        wcscpy_s(res.message, 256, L"Failed to open Service Control Manager.");
         return res;
     }
 
@@ -896,7 +896,7 @@ SoftwareActionResult SetLenovoSoftwareEnabled(SoftwareTarget target, bool enable
     res.ok = true;
     res.rebootRequired = (!enable && (rebootNeeded || postStatus == SoftwareStatus::RebootRequired));
     res.newStatus = postStatus;
-    swprintf_s(res.message, 256, L"%ls %ls",
+    swprintf_s(res.message, 256, L"%ls %ls.",
                def->displayName,
                enable ? L"re-enabled" : (res.rebootRequired ? L"disabled (restart required)" : L"disabled"));
     return res;
