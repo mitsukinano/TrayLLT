@@ -217,7 +217,7 @@ build.bat
   <tr>
     <td align="center" width="110">
       <a href="https://github.com/4JX/L5P-Keyboard-RGB">
-        <img src="https://cdn.jsdelivr.net/gh/devicons/devicon/icons/rust/rust-original.svg" width="48" alt="L5P-Keyboard-RGB" />
+        <img src="https://raw.githubusercontent.com/4JX/L5P-Keyboard-RGB/main/app/res/trayIcon.svg" width="52" alt="L5P-Keyboard-RGB" />
       </a>
     </td>
     <td>
