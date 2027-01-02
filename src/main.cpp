@@ -3,9 +3,13 @@
 #include "energy_driver.h"
 #include "features.h"
 #include "flyout.h"
+#include "keyboard_lighting.h"
+#include "keyboard_rgb_hid.h"
+#include "keyboard_window.h"
 #include "listeners.h"
 #include "onboarding.h"
 #include "osd.h"
+#include "rgb_effect_streamer.h"
 #include "smart_fn_lock.h"
 #include "software_disabler.h"
 #include "wmi_client.h"
@@ -13,6 +17,7 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <wtsapi32.h>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -21,8 +26,8 @@
 
 namespace {
 
-constexpr wchar_t kWindowClass[]     = L"TrayLLTWindowClass";
-constexpr wchar_t kMutexName[]       = L"Local\\TrayLLT_SingleInstance";
+constexpr wchar_t kWindowClass[]     = L"TrayLTWindowClass";
+constexpr wchar_t kMutexName[]       = L"Local\\TrayLT_SingleInstance";
 constexpr UINT WM_TRAYICON           = WM_APP + 1;
 constexpr UINT WM_APP_CHECK_LOCK_KEY = WM_APP + 15;
 constexpr UINT WM_APP_CLOSE_MENU     = WM_APP + 16;
@@ -30,6 +35,7 @@ constexpr UINT WM_APP_OPEN_SETUP     = WM_APP + 20;
 constexpr UINT WM_ITS_CHANGED        = WM_APP + 31;
 constexpr UINT kTrayIconId           = 1;
 constexpr UINT_PTR kTimerTpRead      = 101;
+constexpr UINT_PTR kTimerKbRead      = 102;
 constexpr UINT_PTR kConfirmMode      = 112;
 
 enum MenuId : UINT {
@@ -67,6 +73,14 @@ enum MenuId : UINT {
     IDM_MODE_AC          = 1130,
 };
 
+enum class KbSimMode : int {
+    Auto = 0,
+    White2,
+    White1,
+    Spectrum,
+    Unsupported,
+};
+
 struct AppState {
     HINSTANCE hInst = nullptr;
     AppConfig cfg;
@@ -74,22 +88,34 @@ struct AppState {
     EnergyDriverClient driver;
     WmiClient wmi;
     FeatureManager features{driver, wmi, machine};
+    KeyboardRgbHid kbHid;
+    RgbEffectStreamer kbStreamer{kbHid};
+    KeyboardLighting kbLighting{features, kbHid, kbStreamer};
     SmartFnLockEngine engine{driver};
     HardwareListeners listeners{wmi};
     OsdPopup osd;
     FlyoutWindow flyout;
+    KeyboardWindow kbWindow;
     OnboardingWindow onboarding;
     AboutWindow about;
     FeatureSnapshot snap{};
+    int whiteKbLevel = 0;
+    int spectrumProfile = 1;
+    KbSimMode simKbMode = KbSimMode::Auto;
+    bool simKbHidden = false;
+    bool simSpectrumBasic = false;
 
     HWND hwnd = nullptr;
     HHOOK kbHook = nullptr;
+    HPOWERNOTIFY displayNotify = nullptr;
+    bool wtsRegistered = false;
     HICON trayIcon = nullptr;
     HICON modeIcon = nullptr;
     UINT wmTaskbarCreated = 0;
     bool trayAdded = false;
-    int suppressWinKeyOsd = 0;
+    ULONGLONG lastSelfWinKeyTick = 0;
     ULONGLONG lastMicHotkeyTick = 0;
+    ULONGLONG lastFnSpaceTick = 0;
     bool lastCapsLockOn = false;
     bool lastNumLockOn = false;
     bool inContextMenu = false;
@@ -413,13 +439,112 @@ OsdIcon IconForPowerMode(PowerModeState m) {
         case PowerModeState::Quiet:       return OsdIcon::PowerQuiet;
         case PowerModeState::Performance: return OsdIcon::PowerPerformance;
         case PowerModeState::Extreme:     return OsdIcon::PowerExtreme;
+        case PowerModeState::Custom:      return OsdIcon::PowerCustom;
         default:                          return OsdIcon::PowerBalance;
     }
 }
 
+FeatureCapabilities EffectiveFlyoutCaps(const AppState& app) {
+    FeatureCapabilities c = app.features.Capabilities();
+    if (app.simKbMode == KbSimMode::White2) {
+        c.whiteBacklight = true;
+        c.whiteBacklightMaxLevel = 2;
+    } else if (app.simKbMode == KbSimMode::White1) {
+        c.whiteBacklight = true;
+        c.whiteBacklightMaxLevel = 1;
+    }
+    return c;
+}
+
+KeyboardKind EffectiveKbKind(const AppState& app) {
+    if (app.simKbMode == KbSimMode::White2 || app.simKbMode == KbSimMode::White1) {
+        return KeyboardKind::WhiteOnly;
+    }
+    if (app.simKbMode == KbSimMode::Spectrum) {
+        return KeyboardKind::SpectrumBasic;
+    }
+    if (app.simKbMode == KbSimMode::Unsupported) {
+        return KeyboardKind::None;
+    }
+    return app.kbLighting.Kind();
+}
+
+FlyoutKbMode ResolveFlyoutKbMode(const AppState& app) {
+    if (app.simKbMode != KbSimMode::Auto) {
+        if (app.simKbHidden) return FlyoutKbMode::Hidden;
+        if (app.simKbMode == KbSimMode::Unsupported) return FlyoutKbMode::Unsupported;
+        if (app.simKbMode == KbSimMode::Spectrum) {
+            return app.simSpectrumBasic ? FlyoutKbMode::SpectrumBasic : FlyoutKbMode::SpectrumPrompt;
+        }
+        return FlyoutKbMode::SimpleBacklight;
+    }
+    if (app.cfg.hideKbTile) return FlyoutKbMode::Hidden;
+    if (app.kbLighting.Kind() == KeyboardKind::FourZoneRgb || app.cfg.forceEnableKb) {
+        return FlyoutKbMode::FullRgb;
+    }
+    if (app.kbLighting.Kind() == KeyboardKind::SpectrumBasic) {
+        return app.cfg.spectrumBasicMode ? FlyoutKbMode::SpectrumBasic : FlyoutKbMode::SpectrumPrompt;
+    }
+    if (app.kbLighting.Kind() == KeyboardKind::WhiteOnly) {
+        return FlyoutKbMode::SimpleBacklight;
+    }
+    return FlyoutKbMode::Unsupported;
+}
+
+int ActiveFlyoutKbValue(const AppState& app) {
+    return (ResolveFlyoutKbMode(app) == FlyoutKbMode::SpectrumBasic)
+        ? app.spectrumProfile
+        : app.whiteKbLevel;
+}
+
 void RefreshSnapshotAndFlyout(AppState& app) {
     app.snap = app.features.ReadSnapshot(app.engine.IsDriverConnected(), app.engine.IsCachedFnLockOn());
-    app.flyout.UpdateState(app.snap, app.cfg, app.engine.IsOverridden(), app.engine.IsDriverConnected());
+    if (app.kbLighting.Kind() == KeyboardKind::WhiteOnly) {
+        app.kbLighting.GetBacklightLevel(app.whiteKbLevel);
+    } else if (app.kbLighting.Kind() == KeyboardKind::SpectrumBasic) {
+        app.kbLighting.GetSpectrumProfile(app.spectrumProfile);
+    }
+    app.flyout.UpdateState(app.snap, app.cfg, app.engine.IsOverridden(), app.engine.IsDriverConnected(), ActiveFlyoutKbValue(app));
+}
+
+void ShowBacklightOsd(AppState& app) {
+    const FlyoutKbMode mode = ResolveFlyoutKbMode(app);
+    if (mode == FlyoutKbMode::SpectrumBasic) {
+        wchar_t msg[32] = {};
+        swprintf_s(msg, 32, L"Profile %d", std::clamp(app.spectrumProfile, 1, 6));
+        ShowAppOsd(app, OsdIcon::BacklightHigh, msg);
+        return;
+    }
+
+    if (app.simKbMode == KbSimMode::Auto &&
+        (app.kbLighting.Kind() == KeyboardKind::FourZoneRgb || app.cfg.forceEnableKb)) {
+        int preset = std::clamp(app.cfg.activeKbPreset, 0, 4);
+        if (preset == 0) {
+            ShowAppOsd(app, OsdIcon::BacklightOff, L"Backlight Off");
+        } else {
+            const auto& p = app.cfg.kbPresets[preset - 1];
+            OsdIcon icon = (p.brightness == 0) ? OsdIcon::BacklightLow : OsdIcon::BacklightHigh;
+            wchar_t msg[32] = {};
+            swprintf_s(msg, 32, L"Preset %d", preset);
+            ShowAppOsd(app, icon, msg);
+        }
+        return;
+    }
+
+    int lvl = std::clamp(app.whiteKbLevel, 0, 2);
+    const bool isOneStep = (app.simKbMode == KbSimMode::White1) ||
+        (app.simKbMode == KbSimMode::Auto &&
+         app.kbLighting.Kind() == KeyboardKind::WhiteOnly &&
+         app.features.Capabilities().whiteBacklightMaxLevel <= 1);
+    if (lvl == 0) {
+        ShowAppOsd(app, OsdIcon::BacklightOff, L"Backlight Off");
+    } else if (isOneStep) {
+        ShowAppOsd(app, OsdIcon::BacklightHigh, L"Backlight On");
+    } else if (lvl == 1) {
+        ShowAppOsd(app, OsdIcon::BacklightLow, L"Backlight Low");
+    } else {
+        ShowAppOsd(app, OsdIcon::BacklightHigh, L"Backlight High");
+    }
 }
 
 void RefreshModeChecks(AppState& app) {
@@ -485,11 +610,11 @@ void UpdateTrayIcon(AppState& app, bool modifyOnly) {
         : (app.engine.IsCachedFnLockOn() ? L"On" : L"Off");
 
     if (app.features.Capabilities().powerMode) {
-        swprintf_s(nid.szTip, 128, L"TrayLLT | %ls | FnLock: %ls | SmartFn: %ls",
+        swprintf_s(nid.szTip, 128, L"TrayLT | %ls | FnLock: %ls | SmartFn: %ls",
                    app.snap.powerModeKnown ? FeatureManager::PowerModeLabel(app.snap.powerMode) : L"Unknown",
                    fnStr, smartStr);
     } else {
-        swprintf_s(nid.szTip, 128, L"TrayLLT | FnLock: %ls | SmartFn: %ls", fnStr, smartStr);
+        swprintf_s(nid.szTip, 128, L"TrayLT | FnLock: %ls | SmartFn: %ls", fnStr, smartStr);
     }
 
     DWORD msg = (modifyOnly && app.trayAdded) ? NIM_MODIFY : NIM_ADD;
@@ -603,7 +728,7 @@ int RunProbeCli() {
 
     wchar_t report[2048] = {};
     FormatProbeSummary(probeApp, report, 2048, true);
-    WriteConsoleLine(hOut, L"TrayLLT Hardware Probe\r\n======================\r\n");
+    WriteConsoleLine(hOut, L"TrayLT Hardware Probe\r\n=====================\r\n");
     WriteConsoleLine(hOut, report);
 
     if (attached) FreeConsole();
@@ -649,14 +774,12 @@ void HandleFlyoutToggle(void* user, FlyoutRowId id) {
         }
         case FlyoutRowId::WinKeyLock: {
             bool target = !app.snap.winKeyLocked;
-            app.suppressWinKeyOsd++;
+            app.lastSelfWinKeyTick = GetTickCount64();
             ok = app.features.SetWinKeyLocked(target);
             if (ok) {
                 app.snap.winKeyLocked = target;
                 ShowAppOsd(app, target ? OsdIcon::WinKeyOn : OsdIcon::WinKeyOff,
                            target ? L"Windows Key Locked" : L"Windows Key Unlocked");
-            } else if (app.suppressWinKeyOsd > 0) {
-                app.suppressWinKeyOsd--;
             }
             break;
         }
@@ -694,12 +817,86 @@ void HandleFlyoutToggle(void* user, FlyoutRowId id) {
     }
 
     if (ok) {
-        app.flyout.UpdateState(app.snap, app.cfg, app.engine.IsOverridden(), app.engine.IsDriverConnected());
+        app.flyout.UpdateState(app.snap, app.cfg, app.engine.IsOverridden(), app.engine.IsDriverConnected(), app.whiteKbLevel);
         UpdateTrayIcon(app, true);
     } else {
         ShowAppOsd(app, OsdIcon::Warning, L"Failed to apply setting");
         RefreshSnapshotAndFlyout(app);
     }
+}
+
+void HandleFlyoutSelectKbPreset(void* user, int segIndex) {
+    auto& app = *static_cast<AppState*>(user);
+    const FlyoutKbMode mode = ResolveFlyoutKbMode(app);
+    if (mode == FlyoutKbMode::SpectrumBasic) {
+        int targetProfile = std::clamp(segIndex + 1, 1, 6);
+        if (app.simKbMode == KbSimMode::Spectrum) {
+            app.spectrumProfile = targetProfile;
+            ShowBacklightOsd(app);
+        } else if (app.kbLighting.SetSpectrumProfile(targetProfile)) {
+            app.spectrumProfile = targetProfile;
+            ShowBacklightOsd(app);
+        } else {
+            ShowAppOsd(app, OsdIcon::Warning, L"Failed to switch Spectrum profile");
+            app.kbLighting.GetSpectrumProfile(app.spectrumProfile);
+        }
+        app.flyout.UpdateState(app.snap, app.cfg, app.engine.IsOverridden(), app.engine.IsDriverConnected(), ActiveFlyoutKbValue(app));
+        return;
+    }
+
+    if (app.simKbMode == KbSimMode::White2 || app.simKbMode == KbSimMode::White1) {
+        app.whiteKbLevel = segIndex;
+        ShowBacklightOsd(app);
+    } else if (mode == FlyoutKbMode::SimpleBacklight) {
+        if (app.kbLighting.SetBacklightLevel(segIndex, &app.cfg)) {
+            app.whiteKbLevel = segIndex;
+            ShowBacklightOsd(app);
+        } else {
+            ShowAppOsd(app, OsdIcon::Warning, L"Failed to set keyboard backlight");
+            app.kbLighting.GetBacklightLevel(app.whiteKbLevel);
+        }
+    } else {
+        if (app.kbLighting.SetPresetAndApply(app.cfg, segIndex) || app.cfg.forceEnableKb) {
+            ShowBacklightOsd(app);
+        } else {
+            ShowAppOsd(app, OsdIcon::Warning, L"Failed to apply keyboard preset");
+        }
+        SaveConfig(app.cfg);
+    }
+    app.flyout.UpdateState(app.snap, app.cfg, app.engine.IsOverridden(), app.engine.IsDriverConnected(), ActiveFlyoutKbValue(app));
+    app.kbWindow.RefreshFromExternal();
+}
+
+void HandleOpenKeyboardSettings(void* user) {
+    auto& app = *static_cast<AppState*>(user);
+    if (app.simKbMode != KbSimMode::Auto) return;
+    if (app.kbLighting.Kind() != KeyboardKind::FourZoneRgb && !app.cfg.forceEnableKb) return;
+    app.kbWindow.Show(app.cfg, app.kbLighting, app.features.Capabilities(), nullptr);
+}
+
+void HandleUseBasicKb(void* user) {
+    auto& app = *static_cast<AppState*>(user);
+    if (app.simKbMode == KbSimMode::Spectrum) {
+        app.simSpectrumBasic = true;
+    } else {
+        app.cfg.spectrumBasicMode = true;
+        SaveConfig(app.cfg);
+        app.kbLighting.GetSpectrumProfile(app.spectrumProfile);
+    }
+    app.flyout.SetHardwareContext(app.machine, EffectiveFlyoutCaps(app), EffectiveKbKind(app), ResolveFlyoutKbMode(app));
+    app.flyout.UpdateState(app.snap, app.cfg, app.engine.IsOverridden(), app.engine.IsDriverConnected(), ActiveFlyoutKbValue(app));
+}
+
+void HandleHideKbTile(void* user) {
+    auto& app = *static_cast<AppState*>(user);
+    if (app.simKbMode != KbSimMode::Auto) {
+        app.simKbHidden = true;
+    } else {
+        app.cfg.hideKbTile = true;
+        SaveConfig(app.cfg);
+    }
+    app.flyout.SetHardwareContext(app.machine, EffectiveFlyoutCaps(app), EffectiveKbKind(app), ResolveFlyoutKbMode(app));
+    app.flyout.UpdateState(app.snap, app.cfg, app.engine.IsOverridden(), app.engine.IsDriverConnected(), ActiveFlyoutKbValue(app));
 }
 
 void HandleFlyoutSelectOption(void* user, FlyoutRowId id, int optionValue) {
@@ -709,10 +906,14 @@ void HandleFlyoutSelectOption(void* user, FlyoutRowId id, int optionValue) {
     switch (id) {
         case FlyoutRowId::PowerMode: {
             auto target = static_cast<PowerModeState>(optionValue);
+            PowerModeState resolved = target;
+            if (app.features.ResolvePowerMode(target, resolved)) {
+                target = resolved;
+            }
             FeatureSetStatus st = app.features.SetPowerMode(target, app.cfg);
             if (st == FeatureSetStatus::Ok) {
                 if (app.features.Capabilities().useThinkBookIts) {
-                    app.requestedMode = optionValue;
+                    app.requestedMode = static_cast<int>(target);
                     SetTimer(app.hwnd, kConfirmMode, 5000, nullptr);
                     break;
                 }
@@ -761,6 +962,10 @@ void HandleFlyoutSelectOption(void* user, FlyoutRowId id, int optionValue) {
         }
         case FlyoutRowId::GpuWorkingMode: {
             auto target = static_cast<GpuWorkingModeState>(optionValue);
+            GpuWorkingModeState resolved = target;
+            if (app.features.ResolveGpuMode(target, resolved)) {
+                target = resolved;
+            }
             FeatureSetStatus st = app.features.SetGpuWorkingMode(target);
             if (st == FeatureSetStatus::Ok) {
                 app.snap.gpuMode = target;
@@ -805,7 +1010,7 @@ void ReadSlider(AppState& app) {
             ShowAppOsd(app, IconForPowerMode(snap.powerMode), FeatureManager::PowerModeLabel(snap.powerMode));
         }
     }
-    app.flyout.UpdateState(snap, app.cfg, app.engine.IsOverridden(), app.engine.IsDriverConnected());
+    app.flyout.UpdateState(snap, app.cfg, app.engine.IsOverridden(), app.engine.IsDriverConnected(), app.whiteKbLevel);
     UpdateTrayIcon(app, true);
 }
 
@@ -819,21 +1024,26 @@ void ApplySource(AppState& app, bool force = false) {
     if (source < 0 || (!force && app.lastSource == source)) return;
     app.lastSource = source;
     app.snap.acConnected = (source == 1);
-    app.flyout.UpdateState(app.snap, app.cfg, app.engine.IsOverridden(), app.engine.IsDriverConnected());
-    int target = source ? app.cfg.acDefault : app.cfg.batteryDefault;
-    const auto& caps = app.features.Capabilities();
-    for (int i = 0; i < caps.powerModeCount; ++i) {
-        auto mode = caps.powerModes[i];
-        if (target != static_cast<int>(mode) || !Allowed(app, source, mode)) continue;
-        PowerModeState current{};
-        if (!app.features.GetPowerMode(current) || current != mode || app.requestedMode >= 0) {
-            HandleFlyoutSelectOption(&app, FlyoutRowId::PowerMode, target);
-        } else {
-            app.snap.powerMode = current;
-            app.snap.powerModeKnown = true;
-            UpdateTrayIcon(app, true);
+    app.kbLighting.OnPowerSourceChanged(source == 1);
+    app.flyout.UpdateState(app.snap, app.cfg, app.engine.IsOverridden(), app.engine.IsDriverConnected(), app.whiteKbLevel);
+    int targetRaw = source ? app.cfg.acDefault : app.cfg.batteryDefault;
+    if (targetRaw < 0) return;
+
+    PowerModeState resolved{};
+    if (!app.features.ResolvePowerMode(static_cast<PowerModeState>(targetRaw), resolved)) return;
+    if (!Allowed(app, source, resolved)) {
+        if (!app.features.ResolvePowerMode(PowerModeState::Balance, resolved) || !Allowed(app, source, resolved)) {
+            return;
         }
-        break;
+    }
+
+    PowerModeState current{};
+    if (!app.features.GetPowerMode(current) || current != resolved || app.requestedMode >= 0) {
+        HandleFlyoutSelectOption(&app, FlyoutRowId::PowerMode, static_cast<int>(resolved));
+    } else {
+        app.snap.powerMode = current;
+        app.snap.powerModeKnown = true;
+        UpdateTrayIcon(app, true);
     }
 }
 
@@ -858,7 +1068,7 @@ void ShowContextMenu(AppState& app, POINT pt) {
     if (!menu) return;
 
     wchar_t header[128] = {};
-    swprintf_s(header, 128, L"TrayLLT (%ls)",
+    swprintf_s(header, 128, L"TrayLT (%ls)",
                app.machine.productName[0] ? app.machine.productName : L"Lenovo");
     AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, header);
     AppendMenuW(menu, MF_STRING, IDM_OPEN_PANEL, L"Open Quick Panel");
@@ -970,11 +1180,11 @@ void ShowContextMenu(AppState& app, POINT pt) {
                 IDM_RUN_STARTUP, L"Run at Windows Startup");
     if (HMENU advSub = CreatePopupMenu()) {
         AppendMenuW(advSub, MF_STRING, IDM_PROBE_DIALOG, L"Hardware Probe && Benchmark...");
-        AppendMenuW(advSub, MF_STRING, IDM_OPEN_INI, L"Open Config (TrayLLT.ini)");
+        AppendMenuW(advSub, MF_STRING, IDM_OPEN_INI, L"Open Config (TrayLT.ini)");
         AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(advSub), L"Advanced");
     }
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, IDM_ABOUT_DIALOG, L"About TrayLLT");
+    AppendMenuW(menu, MF_STRING, IDM_ABOUT_DIALOG, L"About TrayLT");
     AppendMenuW(menu, MF_STRING, IDM_EXIT, L"Exit");
 
     SetForegroundWindow(app.hwnd);
@@ -1032,7 +1242,7 @@ void HandleMenuCommand(AppState& app, UINT cmdId) {
             wcscat_s(text, 512, app.features.Capabilities().useThinkBookIts
                 ? L"\r\nEnergyDrv key listener: off (Lenovo handles Fn+Q)"
                 : L"\r\nEnergyDrv key listener: enabled");
-            MessageBoxW(app.hwnd, text, L"TrayLLT - Power Mode Diagnostics", MB_OK | MB_ICONINFORMATION);
+            MessageBoxW(app.hwnd, text, L"TrayLT - Power Mode Diagnostics", MB_OK | MB_ICONINFORMATION);
             break;
         }
         case IDM_TRAY_ICON_MONO:
@@ -1124,7 +1334,7 @@ void HandleMenuCommand(AppState& app, UINT cmdId) {
             RefreshSnapshotAndFlyout(app);
             wchar_t report[2048] = {};
             FormatProbeSummary(app, report, 2048, true);
-            MessageBoxW(app.hwnd, report, L"TrayLLT Hardware Probe", MB_OK | MB_ICONINFORMATION);
+            MessageBoxW(app.hwnd, report, L"TrayLT Hardware Probe", MB_OK | MB_ICONINFORMATION);
             UpdateTrayIcon(app, true);
             break;
         }
@@ -1138,7 +1348,7 @@ void HandleMenuCommand(AppState& app, UINT cmdId) {
         case IDM_RUN_STARTUP:
             if (!SetRunAtStartup(!IsRunAtStartupEnabled())) {
                 MessageBoxW(app.hwnd, L"Failed to update Windows Task Scheduler startup entry.",
-                            L"TrayLLT", MB_OK | MB_ICONWARNING);
+                            L"TrayLT", MB_OK | MB_ICONWARNING);
             }
             break;
 
@@ -1177,6 +1387,32 @@ void ToggleMicrophoneFromHotkey(AppState& app) {
     }
 }
 
+void CycleFourZoneFromHotkey(AppState& app) {
+    ULONGLONG now = GetTickCount64();
+    if (app.lastFnSpaceTick != 0 && (now - app.lastFnSpaceTick) < 150ULL) {
+        return;
+    }
+    app.lastFnSpaceTick = now;
+
+    if (app.simKbMode != KbSimMode::Auto) return;
+    if (app.kbLighting.Kind() != KeyboardKind::FourZoneRgb) return;
+
+    app.kbLighting.ClaimLightOwner();
+    int nextPreset = (app.cfg.activeKbPreset + 1) % 5;
+    app.kbLighting.SetPresetAndApply(app.cfg, nextPreset);
+    SaveConfig(app.cfg);
+    app.flyout.UpdateState(app.snap, app.cfg, app.engine.IsOverridden(), app.engine.IsDriverConnected(), app.whiteKbLevel);
+    app.kbWindow.RefreshFromExternal();
+    ShowBacklightOsd(app);
+}
+
+void HandleLightProfileEvent(AppState& app) {
+    if (app.features.IsLenovoFnKeysRunning()) return;
+    if (app.kbLighting.Kind() == KeyboardKind::FourZoneRgb) {
+        CycleFourZoneFromHotkey(app);
+    }
+}
+
 void HandleDriverKeyEvent(AppState& app, uint32_t keyMask) {
     bool fnKeysRunning = app.features.IsLenovoFnKeysRunning();
 
@@ -1192,10 +1428,18 @@ void HandleDriverKeyEvent(AppState& app, uint32_t keyMask) {
             bool locked = false;
             if (app.features.GetTouchpadLocked(locked)) {
                 app.snap.touchpadLocked = locked;
-                app.flyout.UpdateState(app.snap, app.cfg, app.engine.IsOverridden(), app.engine.IsDriverConnected());
+                app.flyout.UpdateState(app.snap, app.cfg, app.engine.IsOverridden(), app.engine.IsDriverConnected(), app.whiteKbLevel);
                 ShowAppOsd(app, locked ? OsdIcon::TouchpadOff : OsdIcon::TouchpadOn,
                            locked ? L"Touchpad Locked" : L"Touchpad Unlocked");
             }
+        }
+    }
+
+    if ((keyMask & DRIVER_KEY_FN_SPACE) && !fnKeysRunning) {
+        if (app.kbLighting.Kind() == KeyboardKind::FourZoneRgb) {
+            CycleFourZoneFromHotkey(app);
+        } else if (app.kbLighting.Kind() == KeyboardKind::WhiteOnly) {
+            SetTimer(app.hwnd, kTimerKbRead, 120, nullptr);
         }
     }
 }
@@ -1284,12 +1528,24 @@ void HandleLockKeyCheck(AppState& app, WPARAM vkCode) {
 }
 
 void HandleWinKeyEvent(AppState& app, int32_t lockedVal) {
-    bool locked = (lockedVal != 0);
-    app.snap.winKeyLocked = locked;
-    app.flyout.UpdateState(app.snap, app.cfg, app.engine.IsOverridden(), app.engine.IsDriverConnected());
+    if (!app.features.Capabilities().winKeyLock) return;
 
-    if (app.suppressWinKeyOsd > 0) {
-        app.suppressWinKeyOsd--;
+    // LENOVO_GAMEZONE_KEYLOCK_STATUS_EVENT (KeyLockState) is a shared EC bitmask
+    // fired for both Win Key lock (0x02) and Touchpad lock (0x04). Query the
+    // authoritative Win Key status so Touchpad lock never flips the Win Key tile.
+    bool locked = false;
+    if (!app.features.GetWinKeyLocked(locked)) {
+        locked = (lockedVal & 0x02) != 0;
+    }
+
+    if (locked == app.snap.winKeyLocked) {
+        return;
+    }
+
+    app.snap.winKeyLocked = locked;
+    app.flyout.UpdateState(app.snap, app.cfg, app.engine.IsOverridden(), app.engine.IsDriverConnected(), app.whiteKbLevel);
+
+    if (app.lastSelfWinKeyTick != 0 && (GetTickCount64() - app.lastSelfWinKeyTick) < 600ULL) {
         return;
     }
     ShowAppOsd(app, locked ? OsdIcon::WinKeyOn : OsdIcon::WinKeyOff,
@@ -1302,6 +1558,7 @@ LRESULT CALLBACK LowLevelKeyboardProc(int nCode, WPARAM wParam, LPARAM lParam) {
         bool isDown = (wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN);
         bool isUp   = (wParam == WM_KEYUP   || wParam == WM_SYSKEYUP);
         if (isDown || isUp) {
+            GetKeyTap().OnKey(kb->vkCode, kb->flags, isDown);
             g_app->engine.OnKeyEvent(kb->vkCode, isDown);
             if (isUp && (kb->vkCode == VK_CAPITAL || kb->vkCode == VK_NUMLOCK) && g_app->hwnd) {
                 PostMessageW(g_app->hwnd, WM_APP_CHECK_LOCK_KEY, static_cast<WPARAM>(kb->vkCode), 0);
@@ -1346,7 +1603,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
         case WM_APP_FNLOCK_CHANGED:
             g_app->snap.fnLockOn = g_app->engine.IsCachedFnLockOn();
-            g_app->flyout.UpdateState(g_app->snap, g_app->cfg, g_app->engine.IsOverridden(), g_app->engine.IsDriverConnected());
+            g_app->flyout.UpdateState(g_app->snap, g_app->cfg, g_app->engine.IsOverridden(), g_app->engine.IsDriverConnected(), g_app->whiteKbLevel);
             UpdateTrayIcon(*g_app, true);
             return 0;
 
@@ -1364,6 +1621,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
         case WM_APP_WINKEY_EVENT:
             HandleWinKeyEvent(*g_app, static_cast<int32_t>(wParam));
+            return 0;
+
+        case WM_APP_LIGHT_PROFILE_EVENT:
+            HandleLightProfileEvent(*g_app);
             return 0;
 
         case WM_APP_CHECK_LOCK_KEY:
@@ -1407,17 +1668,43 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 bool locked = false;
                 if (g_app->features.GetTouchpadLocked(locked)) {
                     g_app->snap.touchpadLocked = locked;
-                    g_app->flyout.UpdateState(g_app->snap, g_app->cfg, g_app->engine.IsOverridden(), g_app->engine.IsDriverConnected());
+                    g_app->flyout.UpdateState(g_app->snap, g_app->cfg, g_app->engine.IsOverridden(), g_app->engine.IsDriverConnected(), g_app->whiteKbLevel);
                     ShowAppOsd(*g_app, locked ? OsdIcon::TouchpadOff : OsdIcon::TouchpadOn,
                                locked ? L"Touchpad Locked" : L"Touchpad Unlocked");
                 }
+                return 0;
+            }
+            if (wParam == kTimerKbRead) {
+                KillTimer(hwnd, kTimerKbRead);
+                if (g_app->kbLighting.GetBacklightLevel(g_app->whiteKbLevel)) {
+                    g_app->flyout.UpdateState(g_app->snap, g_app->cfg, g_app->engine.IsOverridden(), g_app->engine.IsDriverConnected(), g_app->whiteKbLevel);
+                    ShowBacklightOsd(*g_app);
+                }
+                return 0;
+            }
+            return 0;
+
+        case WM_WTSSESSION_CHANGE:
+            if (wParam == WTS_SESSION_LOCK) {
+                g_app->kbLighting.OnSessionLock(true);
+            } else if (wParam == WTS_SESSION_UNLOCK) {
+                g_app->kbLighting.OnSessionLock(false);
             }
             return 0;
 
         case WM_POWERBROADCAST:
-            if (wParam == PBT_APMRESUMEAUTOMATIC || wParam == PBT_APMRESUMESUSPEND) {
+            if (wParam == PBT_APMSUSPEND) {
+                g_app->kbLighting.OnSuspend();
+            } else if (wParam == PBT_POWERSETTINGCHANGE && lParam) {
+                const auto* ps = reinterpret_cast<const POWERBROADCAST_SETTING*>(lParam);
+                if (IsEqualGUID(ps->PowerSetting, GUID_CONSOLE_DISPLAY_STATE) && ps->DataLength >= sizeof(DWORD)) {
+                    DWORD state = *reinterpret_cast<const DWORD*>(ps->Data);
+                    g_app->kbLighting.OnDisplayState(state != 0);
+                }
+            } else if (wParam == PBT_APMRESUMEAUTOMATIC || wParam == PBT_APMRESUMESUSPEND) {
                 g_app->engine.OnPowerResume();
                 g_app->listeners.OnPowerResume();
+                g_app->kbLighting.OnResume(g_app->cfg);
                 WatchSlider(*g_app);
                 RefreshSnapshotAndFlyout(*g_app);
                 UpdateTrayIcon(*g_app, true);
@@ -1435,6 +1722,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             if (wParam) {
                 StopSliderWatch(*g_app);
                 g_app->listeners.Stop();
+                g_app->kbLighting.Shutdown();
                 g_app->engine.Stop();
                 RemoveTrayIcon(*g_app);
             }
@@ -1445,9 +1733,19 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 UnhookWindowsHookEx(g_app->kbHook);
                 g_app->kbHook = nullptr;
             }
+            if (g_app->displayNotify) {
+                UnregisterPowerSettingNotification(g_app->displayNotify);
+                g_app->displayNotify = nullptr;
+            }
+            if (g_app->wtsRegistered) {
+                WTSUnRegisterSessionNotification(hwnd);
+                g_app->wtsRegistered = false;
+            }
             StopSliderWatch(*g_app);
             g_app->listeners.Stop();
+            g_app->kbLighting.Shutdown();
             g_app->engine.Stop();
+            g_app->kbWindow.Shutdown();
             g_app->about.Shutdown();
             g_app->onboarding.Shutdown();
             g_app->flyout.Shutdown();
@@ -1487,11 +1785,18 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
 
     AppState app;
     app.hInst = hInstance;
+    if (cmdLine) {
+        if (wcsstr(cmdLine, L"--sim-kb=white2")) app.simKbMode = KbSimMode::White2;
+        else if (wcsstr(cmdLine, L"--sim-kb=white1")) app.simKbMode = KbSimMode::White1;
+        else if (wcsstr(cmdLine, L"--sim-kb=spectrum")) app.simKbMode = KbSimMode::Spectrum;
+        else if (wcsstr(cmdLine, L"--sim-kb=none")) app.simKbMode = KbSimMode::Unsupported;
+    }
     g_app = &app;
 
     bool isFirstRun = false;
     bool hasOnboardingKey = false;
     app.cfg = LoadConfig(&isFirstRun, &hasOnboardingKey);
+    MigrateLegacyAutorunIfNeeded();
     SoftwareDisablerReport swReport = ProbeLenovoSoftware();
     if (!isFirstRun && !hasOnboardingKey && !swReport.HasAnyActiveConflict()) {
         app.cfg.onboardingCompleted = true;
@@ -1503,7 +1808,13 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
     app.driver.SetInverted(inverted);
 
     app.features.DetectCapabilities();
+    app.kbLighting.Detect();
     app.snap = app.features.ReadSnapshot(false, false);
+    if (app.kbLighting.Kind() == KeyboardKind::WhiteOnly) {
+        app.kbLighting.GetBacklightLevel(app.whiteKbLevel);
+    } else if (app.kbLighting.Kind() == KeyboardKind::SpectrumBasic) {
+        app.kbLighting.GetSpectrumProfile(app.spectrumProfile);
+    }
 
     app.trayIcon = CreateBorderlessTrayIcon(GetSystemMetrics(SM_CXSMICON));
     app.wmTaskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
@@ -1523,10 +1834,12 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
     EnableDarkMenus();
     app.hwnd = CreateWindowExW(
         WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TRANSPARENT,
-        kWindowClass, L"TrayLLT", WS_POPUP | WS_VISIBLE,
+        kWindowClass, L"TrayLT", WS_POPUP | WS_VISIBLE,
         0, 0, 1, 1, nullptr, nullptr, hInstance, nullptr);
     if (app.hwnd) {
         SetLayeredWindowAttributes(app.hwnd, 0, 0, LWA_ALPHA);
+        app.displayNotify = RegisterPowerSettingNotification(app.hwnd, &GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
+        app.wtsRegistered = (WTSRegisterSessionNotification(app.hwnd, NOTIFY_FOR_THIS_SESSION) != FALSE);
     }
 
     if (!app.hwnd) {
@@ -1543,9 +1856,39 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
     cb.onToggle = HandleFlyoutToggle;
     cb.onSelectOption = HandleFlyoutSelectOption;
     cb.onOpenSettingsMenu = HandleOpenSettingsMenu;
+    cb.onSelectKbPreset = HandleFlyoutSelectKbPreset;
+    cb.onOpenKeyboardSettings = HandleOpenKeyboardSettings;
+    cb.onHideKbTile = HandleHideKbTile;
+    cb.onUseBasicKb = HandleUseBasicKb;
     app.flyout.Init(hInstance, cb);
-    app.flyout.SetHardwareContext(app.machine, app.features.Capabilities());
-    app.flyout.UpdateState(app.snap, app.cfg, false, app.driver.IsConnected());
+    app.flyout.SetHardwareContext(app.machine, EffectiveFlyoutCaps(app), EffectiveKbKind(app), ResolveFlyoutKbMode(app));
+    app.flyout.UpdateState(app.snap, app.cfg, false, app.driver.IsConnected(), ActiveFlyoutKbValue(app));
+
+    KeyboardWindowCallbacks kbCb{};
+    kbCb.user = &app;
+    kbCb.onStateChanged = [](void* user, bool showBacklightOsd) {
+        auto& a = *static_cast<AppState*>(user);
+        if (a.kbLighting.Kind() == KeyboardKind::WhiteOnly ||
+            a.kbLighting.Kind() == KeyboardKind::SpectrumBasic) {
+            a.kbLighting.GetBacklightLevel(a.whiteKbLevel);
+        }
+        a.flyout.UpdateState(a.snap, a.cfg, a.engine.IsOverridden(), a.engine.IsDriverConnected(), a.whiteKbLevel);
+        if (showBacklightOsd) {
+            ShowBacklightOsd(a);
+        }
+    };
+    kbCb.onShowOsd = [](void* user, bool isWarning, const wchar_t* text) {
+        auto& a = *static_cast<AppState*>(user);
+        ShowAppOsd(a, isWarning ? OsdIcon::Warning : OsdIcon::Info, text);
+    };
+    app.kbWindow.Init(hInstance, kbCb);
+
+    if (app.kbLighting.Kind() == KeyboardKind::FourZoneRgb) {
+        app.kbLighting.ClaimLightOwner();
+        if (app.cfg.activeKbPreset > 0) {
+            app.kbLighting.ApplyActivePreset(app.cfg);
+        }
+    }
 
     app.about.Init(hInstance);
 
@@ -1595,7 +1938,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
     };
     ob.onPreviewOsd = [](void* user) {
         auto& a = *static_cast<AppState*>(user);
-        a.osd.Show(OsdIcon::FnLockOn, L"TrayLLT Preview",
+        a.osd.Show(OsdIcon::FnLockOn, L"TrayLT Preview",
                    a.cfg.notificationDurationMs, a.cfg.notificationPosition);
     };
     ob.onSoftwareChanged = [](void* user) {
@@ -1643,9 +1986,19 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
         UnhookWindowsHookEx(app.kbHook);
         app.kbHook = nullptr;
     }
+    if (app.displayNotify) {
+        UnregisterPowerSettingNotification(app.displayNotify);
+        app.displayNotify = nullptr;
+    }
+    if (app.wtsRegistered && app.hwnd) {
+        WTSUnRegisterSessionNotification(app.hwnd);
+        app.wtsRegistered = false;
+    }
     StopSliderWatch(app);
     app.listeners.Stop();
+    app.kbLighting.Shutdown();
     app.engine.Stop();
+    app.kbWindow.Shutdown();
     app.about.Shutdown();
     app.onboarding.Shutdown();
     app.flyout.Shutdown();

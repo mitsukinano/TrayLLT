@@ -24,6 +24,7 @@ enum class OsdIcon : int {
     PowerBalance,
     PowerPerformance,
     PowerExtreme,
+    PowerCustom,
     CapsLockOn,
     CapsLockOff,
     NumLockOn,
@@ -34,6 +35,9 @@ enum class OsdIcon : int {
     InstantBoot,
     FlipToStart,
     GpuMode,
+    BacklightOff,
+    BacklightLow,
+    BacklightHigh,
     Warning,
 };
 

@@ -5,7 +5,7 @@
 
 namespace {
 
-constexpr wchar_t kOsdClassName[] = L"TrayLLT_OsdWindowClass";
+constexpr wchar_t kOsdClassName[] = L"TrayLT_OsdWindowClass";
 constexpr UINT_PTR kTimerHold = 1;
 constexpr UINT_PTR kTimerFade = 2;
 constexpr ULONGLONG kFadeMs = 180;
@@ -33,7 +33,8 @@ LucideIcon ToLucideIcon(OsdIcon icon) {
         case OsdIcon::PowerQuiet:
         case OsdIcon::PowerBalance:
         case OsdIcon::PowerPerformance:
-        case OsdIcon::PowerExtreme:     return LucideIcon::Gauge;
+        case OsdIcon::PowerExtreme:
+        case OsdIcon::PowerCustom:      return LucideIcon::Gauge;
         case OsdIcon::CapsLockOn:
         case OsdIcon::CapsLockOff:      return LucideIcon::ArrowBigUpDash;
         case OsdIcon::NumLockOn:
@@ -44,6 +45,9 @@ LucideIcon ToLucideIcon(OsdIcon icon) {
         case OsdIcon::InstantBoot:      return LucideIcon::Zap;
         case OsdIcon::FlipToStart:      return LucideIcon::Laptop;
         case OsdIcon::GpuMode:          return LucideIcon::Cpu;
+        case OsdIcon::BacklightOff:     return LucideIcon::SunDim;
+        case OsdIcon::BacklightLow:     return LucideIcon::SunMedium;
+        case OsdIcon::BacklightHigh:    return LucideIcon::Sun;
         case OsdIcon::Warning:          return LucideIcon::TriangleAlert;
         default:                        return LucideIcon::Info;
     }
@@ -64,7 +68,8 @@ bool IsPowerIcon(OsdIcon icon, int& outLevelDots, UINT32& outAccentRgb) {
             outAccentRgb = 0xEF4444;
             return true;
         case OsdIcon::PowerExtreme:
-            outLevelDots = 4;
+        case OsdIcon::PowerCustom:
+            outLevelDots = 3;
             outAccentRgb = 0xA855F7;
             return true;
         default:
@@ -81,6 +86,7 @@ D2D1_COLOR_F MonochromeIconColor(OsdIcon icon) {
         case OsdIcon::CameraOff:
         case OsdIcon::CapsLockOff:
         case OsdIcon::NumLockOff:
+        case OsdIcon::BacklightOff:
             return D2D1::ColorF(0xA1A1AA);
         default:
             return D2D1::ColorF(0xF4F4F5);
@@ -96,6 +102,7 @@ bool IsActiveOnOsd(OsdIcon icon) {
         case OsdIcon::CameraOff:
         case OsdIcon::CapsLockOff:
         case OsdIcon::NumLockOff:
+        case OsdIcon::BacklightOff:
         case OsdIcon::Warning:
             return false;
         default:
@@ -123,7 +130,7 @@ bool OsdPopup::Init(HINSTANCE hInst) {
     hwnd_ = CreateWindowExW(
         WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
         kOsdClassName,
-        L"TrayLLT OSD",
+        L"TrayLT OSD",
         WS_POPUP,
         0, 0, 10, 10,
         nullptr, nullptr, hInst_, this);

@@ -13,9 +13,11 @@ namespace {
 
 constexpr uint32_t kCapIgpuMode               = 0x00010000u;
 constexpr uint32_t kCapFlipToStart            = 0x00030000u;
+constexpr uint32_t kCapPowerLed               = 0x06040000u;
 constexpr uint32_t kCapSupportedPowerModes    = 0x00070000u;
 constexpr uint32_t kCapLegionZoneVersion      = 0x00090000u;
 constexpr uint32_t kCapIgpuModeChangeStatus   = 0x000F0000u;
+constexpr uint32_t kCapCpuLongTermPowerLimit  = 0x0102FF00u;
 constexpr uint32_t kCapInstantBootAc          = 0x03010001u;
 constexpr uint32_t kCapInstantBootUsbPd       = 0x03010002u;
 
@@ -304,6 +306,24 @@ bool IsServiceRunningByName(const wchar_t* svcName) {
     return running;
 }
 
+bool ProbeLenovoLighting(WmiClient& wmi, int32_t lightingId, int32_t controlInterface, int32_t lightingType) {
+    wchar_t wql[192] = {};
+    if (controlInterface >= 0 && lightingType >= 0) {
+        swprintf_s(wql, 192,
+                   L"SELECT * FROM LENOVO_LIGHTING_DATA WHERE Lighting_ID = %d AND Control_Interface = %d AND Lighting_Type = %d",
+                   lightingId, controlInterface, lightingType);
+    } else {
+        swprintf_s(wql, 192,
+                   L"SELECT * FROM LENOVO_LIGHTING_DATA WHERE Lighting_ID = %d",
+                   lightingId);
+    }
+    if (!wmi.Exists(wql)) return false;
+    int32_t stateType = 0;
+    WmiParam p = WmiParam::FromInt(L"Lighting_ID", lightingId);
+    return wmi.CallInt(L"LENOVO_LIGHTING_METHOD", L"Get_Lighting_Current_Status", &p, 1,
+                       L"Current_State_Type", stateType);
+}
+
 } // namespace
 
 FeatureManager::FeatureManager(EnergyDriverClient& driver, WmiClient& wmi, const MachineSummary& machine)
@@ -396,12 +416,28 @@ void FeatureManager::DetectCapabilities() {
                                 (legionZoneVer >= 3 && legionZoneVer <= 5);
             if (IsBitSet32(modeMask, 4) && extremeVerOk) {
                 addMode(PowerModeState::Extreme);
+                caps_.extremeMode = true;
+            }
+            if (IsBitSet32(modeMask, 16)) {
+                caps_.customMode = true;
             }
         }
         if (caps_.powerModeCount == 0) {
             addMode(PowerModeState::Quiet);
             addMode(PowerModeState::Balance);
             addMode(PowerModeState::Performance);
+        }
+
+        if (!caps_.customMode) {
+            if (wmi_.Exists(L"SELECT * FROM LENOVO_CAPABILITY_DATA_01") ||
+                wmi_.ExistsCapability01(kCapCpuLongTermPowerLimit) ||
+                wmi_.Exists(L"SELECT * FROM LENOVO_FAN_METHOD") ||
+                wmi_.Exists(L"SELECT * FROM LENOVO_CPU_METHOD")) {
+                caps_.customMode = true;
+            }
+        }
+        if (caps_.customMode) {
+            addMode(PowerModeState::Custom);
         }
 
         wchar_t biosVer[64] = {};
@@ -427,6 +463,7 @@ void FeatureManager::DetectCapabilities() {
             }
             if (!legacy) {
                 caps_.powerModes[caps_.powerModeCount++] = PowerModeState::Extreme;
+                caps_.extremeMode = true;
             }
         }
     }
@@ -508,6 +545,58 @@ void FeatureManager::DetectCapabilities() {
     if (caps_.gpuModeCount > 0 && caps_.biosUmaSupported) {
         addGpuMode(GpuWorkingModeState::UMA);
     }
+
+    // White Keyboard Backlight (EnergyDrv IOCTL 0x83102144 or LENOVO_LIGHTING_DATA id 0)
+    int maxWhiteLv = 0;
+    if (driver_.GetWhiteBacklightMaxLevel(maxWhiteLv) && maxWhiteLv >= 1) {
+        caps_.whiteBacklight = true;
+        caps_.whiteBacklightMaxLevel = maxWhiteLv;
+    } else if (ProbeLenovoLighting(wmi_, 0, 0, 1)) {
+        caps_.whiteBacklight = true;
+        caps_.whiteBacklightMaxLevel = 2;
+    }
+
+    // Chassis LEDs (LENOVO_LIGHTING_DATA: Ports id 5, Logo id 3, Power LED id 6 / cap 0x06040000)
+    caps_.portsLight = ProbeLenovoLighting(wmi_, 5, 1, 0);
+    caps_.logoLight = ProbeLenovoLighting(wmi_, 3, 1, 0);
+    if (ProbeLenovoLighting(wmi_, 6, -1, -1)) {
+        caps_.powerLed = true;
+    } else if (hasCapData && HasCap00(kCapPowerLed)) {
+        int32_t ledVal = 0;
+        WmiParam p = WmiParam::FromUint(L"IDs", kCapPowerLed);
+        if (wmi_.CallInt(L"LENOVO_OTHER_METHOD", L"GetFeatureValue", &p, 1, L"Value", ledVal)) {
+            caps_.powerLed = true;
+        }
+    }
+}
+
+bool FeatureManager::IsPowerModeSupported(PowerModeState mode) const {
+    for (int i = 0; i < caps_.powerModeCount; ++i) {
+        if (caps_.powerModes[i] == mode) return true;
+    }
+    return false;
+}
+
+bool FeatureManager::ResolvePowerMode(PowerModeState requested, PowerModeState& outResolved) const {
+    constexpr PowerModeState kOrder[] = {
+        PowerModeState::Quiet,
+        PowerModeState::Balance,
+        PowerModeState::Performance,
+        PowerModeState::Extreme,
+        PowerModeState::Custom,
+    };
+    return ResolveOrderedFallback(requested, caps_.powerModes, caps_.powerModeCount, kOrder, 5, outResolved);
+}
+
+bool FeatureManager::ResolveGpuMode(GpuWorkingModeState requested, GpuWorkingModeState& outResolved) const {
+    constexpr GpuWorkingModeState kOrder[] = {
+        GpuWorkingModeState::Hybrid,
+        GpuWorkingModeState::HybridIGPUOnly,
+        GpuWorkingModeState::HybridAuto,
+        GpuWorkingModeState::Discrete,
+        GpuWorkingModeState::UMA,
+    };
+    return ResolveOrderedFallback(requested, caps_.gpuModes, caps_.gpuModeCount, kOrder, 5, outResolved);
 }
 
 FeatureSnapshot FeatureManager::ReadSnapshot(bool cachedFnLockValid, bool cachedFnLockOn) {
@@ -703,6 +792,10 @@ bool FeatureManager::ConsumeSuppressedThermalEvent() {
 
 FeatureSetStatus FeatureManager::SetPowerMode(PowerModeState mode, const AppConfig& cfg) {
     if (!caps_.powerMode) return FeatureSetStatus::Failed;
+
+    PowerModeState resolved = mode;
+    if (!ResolvePowerMode(mode, resolved)) return FeatureSetStatus::Failed;
+    mode = resolved;
 
     if ((mode == PowerModeState::Performance || mode == PowerModeState::Extreme || mode == PowerModeState::Custom) &&
         !cfg.allowAllPowerModesOnBattery && !IsAcConnectedNow()) {
@@ -988,6 +1081,10 @@ bool FeatureManager::GetGpuWorkingMode(GpuWorkingModeState& outState) {
 
 FeatureSetStatus FeatureManager::SetGpuWorkingMode(GpuWorkingModeState state) {
     if (!caps_.IsGpuModeSupported()) return FeatureSetStatus::Failed;
+
+    GpuWorkingModeState resolved = state;
+    if (!ResolveGpuMode(state, resolved)) return FeatureSetStatus::Failed;
+    state = resolved;
 
     if (state == GpuWorkingModeState::UMA && caps_.biosUmaSupported) {
         WmiParam p1 = WmiParam::FromStr(L"parameter", L"GraphicsDevice,UMA Graphics,");

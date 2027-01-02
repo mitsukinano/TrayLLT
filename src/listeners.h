@@ -9,8 +9,9 @@
 
 constexpr UINT WM_APP_DRIVER_KEY     = WM_APP + 11; // WPARAM = uint32_t DriverKey bitmask
 constexpr UINT WM_APP_UTILITY_EVENT  = WM_APP + 12; // WPARAM = int32_t PressTypeDataVal
-constexpr UINT WM_APP_THERMAL_EVENT  = WM_APP + 13; // WPARAM = int32_t ThermalMode raw
-constexpr UINT WM_APP_WINKEY_EVENT   = WM_APP + 14; // WPARAM = int32_t KeyLockState
+constexpr UINT WM_APP_THERMAL_EVENT       = WM_APP + 13; // WPARAM = int32_t ThermalMode raw
+constexpr UINT WM_APP_WINKEY_EVENT        = WM_APP + 14; // WPARAM = int32_t KeyLockState
+constexpr UINT WM_APP_LIGHT_PROFILE_EVENT = WM_APP + 17; // WPARAM = int32_t EventId (Fn+Space RGB)
 
 // DriverKey bitmask flags from LLT Enums.cs
 enum DriverKeyFlag : uint32_t {
@@ -61,4 +62,5 @@ private:
     WmiEventSink* utilitySink_ = nullptr;
     WmiEventSink* thermalSink_ = nullptr;
     WmiEventSink* winKeySink_  = nullptr;
+    WmiEventSink* lightProfileSink_ = nullptr;
 };

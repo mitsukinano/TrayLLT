@@ -9,7 +9,7 @@
 
 namespace {
 
-constexpr wchar_t kOnboardingClassName[] = L"TrayLLT_OnboardingWindowClass";
+constexpr wchar_t kOnboardingClassName[] = L"TrayLT_OnboardingWindowClass";
 constexpr UINT WM_APP_DISABLER_DONE = WM_APP + 61;
 
 constexpr float kClientW = 504.0f;
@@ -353,7 +353,7 @@ bool OnboardingWindow::Init(HINSTANCE hInst, const OnboardingCallbacks& cb) {
     hwnd_ = CreateWindowExW(
         0,
         kOnboardingClassName,
-        L"TrayLLT Setup",
+        L"TrayLT Setup",
         kStyle,
         CW_USEDEFAULT, CW_USEDEFAULT, 520, 480,
         nullptr, nullptr, hInst_, this);
@@ -698,7 +698,7 @@ void OnboardingWindow::Render() {
     if (step_ == OnboardingStep::Start) {
         UiDrawBottomRadialGlow(d2dFactory_, rt_, D2D1::RectF(0, 0, kClientW, kClientH), 0xFFFFFF, 0.09f);
 
-        const float textW = MeasureTextWidth(dwFactory_, heroTitleFmt_, L"TrayLLT");
+        const float textW = MeasureTextWidth(dwFactory_, heroTitleFmt_, L"TrayLT");
         const float iconSize = 28.0f;
         const float gap = 10.0f;
         const float lockW = iconSize + gap + textW;
@@ -712,7 +712,7 @@ void OnboardingWindow::Render() {
             DrawTrayLMark(d2dFactory_, rt_, whiteBrush, startX + 2.0f, 146.0f, 24.0f, 3.0f);
         }
         if (whiteBrush) {
-            rt_->DrawTextW(L"TrayLLT", 7, heroTitleFmt_,
+            rt_->DrawTextW(L"TrayLT", 6, heroTitleFmt_,
                            D2D1::RectF(startX + iconSize + gap, 141.0f, startX + iconSize + gap + textW + 6.0f, 175.0f),
                            whiteBrush);
         }
@@ -745,7 +745,7 @@ void OnboardingWindow::Render() {
         if (darkText) rt_->DrawTextW(L"Open Quick Panel", 16, btnFmt_, qpRect, darkText);
 
         D2D1_RECT_F aboutRect = findHitRect(HitDoneAbout);
-        rt_->DrawTextW(L"About TrayLLT", 13, smallCenterFmt_, aboutRect,
+        rt_->DrawTextW(L"About TrayLT", 12, smallCenterFmt_, aboutRect,
                        hoverId_ == HitDoneAbout ? whiteHover : mutedBrush);
     } else {
         // Stepper bar

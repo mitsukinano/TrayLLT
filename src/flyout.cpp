@@ -7,7 +7,7 @@
 
 namespace {
 
-constexpr wchar_t kFlyoutClassName[] = L"TrayLLT_FlyoutWindowClass";
+constexpr wchar_t kFlyoutClassName[] = L"TrayLT_FlyoutWindowClass";
 
 constexpr float kFlyoutWidthDip   = 312.0f;
 constexpr float kPadDip           = 10.0f;
@@ -15,6 +15,7 @@ constexpr float kGapDip           = 6.0f;
 constexpr float kHeaderHeightDip  = 28.0f;
 constexpr float kQuickTileHDip    = 54.0f;
 constexpr float kBentoTileHDip    = 48.0f;
+constexpr float kKbTileHDip       = 64.0f;
 constexpr float kDropdownItemDip  = 28.0f;
 
 template <typename T>
@@ -60,7 +61,7 @@ bool FlyoutWindow::Init(HINSTANCE hInst, const FlyoutCallbacks& cb) {
     hwnd_ = CreateWindowExW(
         WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
         kFlyoutClassName,
-        L"TrayLLT",
+        L"TrayLT",
         WS_POPUP,
         0, 0, 312, 320,
         nullptr, nullptr, hInst_, this);
@@ -78,17 +79,27 @@ void FlyoutWindow::Shutdown() {
     ReleaseD2D();
 }
 
-void FlyoutWindow::SetHardwareContext(const MachineSummary& machine, const FeatureCapabilities& caps) {
+void FlyoutWindow::SetHardwareContext(const MachineSummary& machine, const FeatureCapabilities& caps,
+                                      KeyboardKind kbKind, FlyoutKbMode kbMode) {
     machine_ = machine;
     caps_ = caps;
+    kbKind_ = kbKind;
+    kbMode_ = kbMode;
     RebuildLayout();
+    if (hwnd_ && IsWindowVisible(hwnd_)) {
+        if (hasLastAnchor_) {
+            PositionNearTray(lastAnchorPt_);
+        }
+        InvalidateRect(hwnd_, nullptr, FALSE);
+    }
 }
 
-void FlyoutWindow::UpdateState(const FeatureSnapshot& snap, const AppConfig& cfg, bool smartFnOverridden, bool driverOk) {
+void FlyoutWindow::UpdateState(const FeatureSnapshot& snap, const AppConfig& cfg, bool smartFnOverridden, bool driverOk, int whiteKbLevel) {
     snap_ = snap;
     cfg_ = cfg;
     smartFnOverridden_ = smartFnOverridden;
     driverOk_ = driverOk;
+    whiteKbLevel_ = whiteKbLevel;
     if (hwnd_ && IsWindowVisible(hwnd_)) {
         InvalidateRect(hwnd_, nullptr, FALSE);
     }
@@ -162,7 +173,60 @@ void FlyoutWindow::RebuildLayout() {
         curY += kBentoTileHDip + kGapDip;
     }
 
-    if (gridCount > 0 || quickCount > 0) {
+    hasKbTile_ = (kbMode_ != FlyoutKbMode::Hidden);
+    kbSegCount_ = 0;
+    kbGearRect_ = D2D1::RectF(0, 0, 0, 0);
+    kbHideRect_ = D2D1::RectF(0, 0, 0, 0);
+    kbUseBasicRect_ = D2D1::RectF(0, 0, 0, 0);
+    if (hasKbTile_) {
+        kbTileRect_ = D2D1::RectF(kPadDip, curY, kPadDip + innerW, curY + kKbTileHDip);
+        float rowTop = kbTileRect_.top + 28.0f;
+        float rowBot = kbTileRect_.bottom - 9.0f;
+
+        if (kbMode_ == FlyoutKbMode::FullRgb) {
+            float gearSize = 27.0f;
+            kbGearRect_ = D2D1::RectF(kbTileRect_.right - 10.0f - gearSize, rowTop,
+                                      kbTileRect_.right - 10.0f, rowBot);
+            kbSegCount_ = 5; // Off | 1 | 2 | 3 | 4
+            kbSegContainerRect_ = D2D1::RectF(kbTileRect_.left + 10.0f, rowTop,
+                                              kbGearRect_.left - 6.0f, rowBot);
+        } else if (kbMode_ == FlyoutKbMode::SimpleBacklight) {
+            // Non-RGB: full-width strip, NO gear button and NO mode meta text
+            kbSegCount_ = (kbKind_ == KeyboardKind::WhiteOnly && caps_.whiteBacklightMaxLevel <= 1) ? 2 : 3;
+            kbSegContainerRect_ = D2D1::RectF(kbTileRect_.left + 10.0f, rowTop,
+                                              kbTileRect_.right - 10.0f, rowBot);
+        } else if (kbMode_ == FlyoutKbMode::SpectrumBasic) {
+            // Legion Spectrum Basic: pure firmware profile switcher (1..6), no gear and no mode meta
+            kbSegCount_ = 6;
+            kbSegContainerRect_ = D2D1::RectF(kbTileRect_.left + 10.0f, rowTop,
+                                              kbTileRect_.right - 10.0f, rowBot);
+        } else if (kbMode_ == FlyoutKbMode::SpectrumPrompt) {
+            float midX = (kbTileRect_.left + kbTileRect_.right) * 0.5f;
+            kbUseBasicRect_ = D2D1::RectF(midX - 54.0f, kbTileRect_.top + 33.0f,
+                                          midX + 6.0f, kbTileRect_.top + 53.0f);
+            kbHideRect_     = D2D1::RectF(midX + 18.0f, kbTileRect_.top + 33.0f,
+                                          midX + 54.0f, kbTileRect_.top + 53.0f);
+        } else if (kbMode_ == FlyoutKbMode::Unsupported) {
+            // Clickable "Hide" link on row 2 right of unsupported caption
+            float midX = (kbTileRect_.left + kbTileRect_.right) * 0.5f;
+            kbHideRect_ = D2D1::RectF(midX + 46.0f, kbTileRect_.top + 33.0f,
+                                      midX + 86.0f, kbTileRect_.top + 53.0f);
+        }
+
+        if (kbSegCount_ > 0) {
+            float pad = 2.5f;
+            float gap = 3.0f;
+            float availW = (kbSegContainerRect_.right - kbSegContainerRect_.left) - pad * 2.0f - gap * static_cast<float>(kbSegCount_ - 1);
+            float segW = availW / static_cast<float>(kbSegCount_);
+            for (int s = 0; s < kbSegCount_; ++s) {
+                float sl = kbSegContainerRect_.left + pad + static_cast<float>(s) * (segW + gap);
+                kbSegRects_[s] = D2D1::RectF(sl, kbSegContainerRect_.top + pad, sl + segW, kbSegContainerRect_.bottom - pad);
+            }
+        }
+        curY += kKbTileHDip + kGapDip;
+    }
+
+    if (gridCount > 0 || quickCount > 0 || hasKbTile_) {
         curY -= kGapDip;
     }
     contentHeightDip_ = curY + kPadDip;
@@ -212,6 +276,12 @@ void FlyoutWindow::ShowAtTray(POINT anchorScreenPt, bool bypassDebounce) {
     dropdown_.tileIndex = -1;
     hoverTile_ = -1;
     hoverSettings_ = false;
+    kbHoverSeg_ = -1;
+    kbHoverGear_ = false;
+    kbHoverHide_ = false;
+    kbHoverUseBasic_ = false;
+    lastAnchorPt_ = anchorScreenPt;
+    hasLastAnchor_ = true;
 
     PositionNearTray(anchorScreenPt);
     ShowWindow(hwnd_, SW_SHOW);
@@ -269,6 +339,10 @@ LRESULT FlyoutWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
             trackingMouse_ = false;
             hoverTile_ = -1;
             hoverSettings_ = false;
+            kbHoverSeg_ = -1;
+            kbHoverGear_ = false;
+            kbHoverHide_ = false;
+            kbHoverUseBasic_ = false;
             dropdown_.hoverItem = -1;
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
@@ -359,19 +433,77 @@ bool FlyoutWindow::EnsureD2D() {
            makeFmt(subFmt_,   11.0f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_LEADING) &&
            makeFmt(labelFmt_,  9.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING) &&
            makeFmt(valueFmt_, 12.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING) &&
-           makeFmt(quickFmt_, 10.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER);
+           makeFmt(quickFmt_, 10.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER) &&
+           makeFmt(metaFmt_,  10.5f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_TRAILING) &&
+           makeFmt(smallCenterFmt_, 10.0f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER);
 }
 
 void FlyoutWindow::ReleaseD2D() {
     icons_.Release();
+    SafeRelease(unsupportedBlurBmp_);
     SafeRelease(titleFmt_);
     SafeRelease(subFmt_);
     SafeRelease(labelFmt_);
     SafeRelease(valueFmt_);
     SafeRelease(quickFmt_);
+    SafeRelease(metaFmt_);
+    SafeRelease(smallCenterFmt_);
     SafeRelease(dwFactory_);
     SafeRelease(rt_);
     SafeRelease(d2dFactory_);
+}
+
+void FlyoutWindow::EnsureUnsupportedBlurBitmap() {
+    if (unsupportedBlurBmp_ || !rt_) return;
+
+    // Lightweight 1/3.5 downsampled offscreen render of the muted B2 tile; upscaling with
+    // D2D1_BITMAP_INTERPOLATION_MODE_LINEAR produces an authentic soft frosted blur at ~0% CPU/GPU cost.
+    const float wDip = kFlyoutWidthDip - kPadDip * 2.0f;
+    const float hDip = kKbTileHDip;
+    ID2D1BitmapRenderTarget* compat = nullptr;
+    if (FAILED(rt_->CreateCompatibleRenderTarget(
+            D2D1::SizeF(wDip, hDip),
+            D2D1::SizeU(84, 19),
+            &compat)) || !compat) {
+        return;
+    }
+
+    ID2D1SolidColorBrush* bBg   = nullptr;
+    ID2D1SolidColorBrush* bCell = nullptr;
+    ID2D1SolidColorBrush* bBar  = nullptr;
+    ID2D1SolidColorBrush* bAct  = nullptr;
+    compat->CreateSolidColorBrush(D2D1::ColorF(0x141416), &bBg);
+    compat->CreateSolidColorBrush(D2D1::ColorF(0x0E0E10), &bCell);
+    compat->CreateSolidColorBrush(D2D1::ColorF(0x52525B, 0.75f), &bBar);
+    compat->CreateSolidColorBrush(D2D1::ColorF(0xA1A1AA, 0.55f), &bAct);
+
+    compat->BeginDraw();
+    compat->Clear(D2D1::ColorF(0x141416));
+    if (bBar) {
+        // Fake header text bars
+        compat->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(10.0f, 10.0f, 130.0f, 17.0f), 3.0f, 3.0f), bBar);
+        compat->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(215.0f, 10.0f, 280.0f, 17.0f), 3.0f, 3.0f), bBar);
+    }
+    if (bCell) {
+        compat->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(10.0f, 28.0f, 250.0f, 55.0f), 5.0f, 5.0f), bCell);
+        compat->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(256.0f, 28.0f, 282.0f, 55.0f), 5.0f, 5.0f), bBar);
+    }
+    if (bAct && bBar) {
+        compat->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(14.0f, 31.0f, 56.0f, 52.0f), 4.0f, 4.0f), bAct);
+        for (int i = 1; i < 5; ++i) {
+            float sx = 14.0f + static_cast<float>(i) * 47.0f;
+            compat->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(sx + 10.0f, 38.0f, sx + 32.0f, 45.0f), 2.0f, 2.0f), bBar);
+        }
+    }
+    if (SUCCEEDED(compat->EndDraw())) {
+        compat->GetBitmap(&unsupportedBlurBmp_);
+    }
+
+    SafeRelease(bBg);
+    SafeRelease(bCell);
+    SafeRelease(bBar);
+    SafeRelease(bAct);
+    compat->Release();
 }
 
 D2D1_RECT_F FlyoutWindow::SettingsBtnRectDip() const {
@@ -394,6 +526,29 @@ int FlyoutWindow::HitTestDropdownItemDip(float xDip, float yDip) const {
     int idx = static_cast<int>(relY / kDropdownItemDip);
     if (idx < 0 || idx >= dropdown_.itemCount) return -1;
     return idx;
+}
+
+int FlyoutWindow::HitTestKbSegDip(float xDip, float yDip) const {
+    if (!hasKbTile_ || kbMode_ == FlyoutKbMode::Unsupported ||
+        kbMode_ == FlyoutKbMode::SpectrumPrompt || kbSegCount_ <= 0) return -1;
+    for (int i = 0; i < kbSegCount_; ++i) {
+        if (PointInRectF(xDip, yDip, kbSegRects_[i])) return i;
+    }
+    return -1;
+}
+
+bool FlyoutWindow::HitTestKbGearDip(float xDip, float yDip) const {
+    return hasKbTile_ && kbMode_ == FlyoutKbMode::FullRgb && PointInRectF(xDip, yDip, kbGearRect_);
+}
+
+bool FlyoutWindow::HitTestKbHideDip(float xDip, float yDip) const {
+    return hasKbTile_ &&
+           (kbMode_ == FlyoutKbMode::Unsupported || kbMode_ == FlyoutKbMode::SpectrumPrompt) &&
+           PointInRectF(xDip, yDip, kbHideRect_);
+}
+
+bool FlyoutWindow::HitTestKbUseBasicDip(float xDip, float yDip) const {
+    return hasKbTile_ && kbMode_ == FlyoutKbMode::SpectrumPrompt && PointInRectF(xDip, yDip, kbUseBasicRect_);
 }
 
 void FlyoutWindow::PopulateDropdownForTile(int tileIndex) {
@@ -570,14 +725,23 @@ void FlyoutWindow::OnMouseMovePx(int xPx, int yPx) {
         }
     }
 
+    bool overDrop = (dropdown_.open && PointInRectF(xDip, yDip, dropdown_.boxRect));
     bool newHoverSet = PointInRectF(xDip, yDip, SettingsBtnRectDip());
-    int newHoverTile = (dropdown_.open && PointInRectF(xDip, yDip, dropdown_.boxRect))
-        ? -1
-        : HitTestTileDip(xDip, yDip);
+    int newHoverTile = overDrop ? -1 : HitTestTileDip(xDip, yDip);
+    int newKbSeg = overDrop ? -1 : HitTestKbSegDip(xDip, yDip);
+    bool newKbGear = overDrop ? false : HitTestKbGearDip(xDip, yDip);
+    bool newKbHide = overDrop ? false : HitTestKbHideDip(xDip, yDip);
+    bool newKbBasic = overDrop ? false : HitTestKbUseBasicDip(xDip, yDip);
 
-    if (newHoverSet != hoverSettings_ || newHoverTile != hoverTile_) {
+    if (newHoverSet != hoverSettings_ || newHoverTile != hoverTile_ ||
+        newKbSeg != kbHoverSeg_ || newKbGear != kbHoverGear_ ||
+        newKbHide != kbHoverHide_ || newKbBasic != kbHoverUseBasic_) {
         hoverSettings_ = newHoverSet;
         hoverTile_ = newHoverTile;
+        kbHoverSeg_ = newKbSeg;
+        kbHoverGear_ = newKbGear;
+        kbHoverHide_ = newKbHide;
+        kbHoverUseBasic_ = newKbBasic;
         changed = true;
     }
 
@@ -626,6 +790,36 @@ void FlyoutWindow::OnLButtonUpPx(int xPx, int yPx) {
         return;
     }
 
+    if (HitTestKbUseBasicDip(xDip, yDip)) {
+        if (cb_.onUseBasicKb) {
+            cb_.onUseBasicKb(cb_.user);
+        }
+        return;
+    }
+
+    if (HitTestKbHideDip(xDip, yDip)) {
+        if (cb_.onHideKbTile) {
+            cb_.onHideKbTile(cb_.user);
+        }
+        return;
+    }
+
+    if (HitTestKbGearDip(xDip, yDip)) {
+        Hide();
+        if (cb_.onOpenKeyboardSettings) {
+            cb_.onOpenKeyboardSettings(cb_.user);
+        }
+        return;
+    }
+
+    int kbSeg = HitTestKbSegDip(xDip, yDip);
+    if (kbSeg >= 0) {
+        if (cb_.onSelectKbPreset) {
+            cb_.onSelectKbPreset(cb_.user, kbSeg);
+        }
+        return;
+    }
+
     int idx = HitTestTileDip(xDip, yDip);
     if (idx < 0) return;
 
@@ -664,8 +858,8 @@ void FlyoutWindow::Render() {
     ID2D1SolidColorBrush* bDropHover  = makeBrush(0x222227);
 
     // Header
-    D2D1_RECT_F titleRect = D2D1::RectF(kPadDip + 2.0f, kPadDip, kPadDip + 60.0f, kPadDip + kHeaderHeightDip);
-    rt_->DrawTextW(L"TrayLLT", 7, titleFmt_, titleRect, bFg);
+    D2D1_RECT_F titleRect = D2D1::RectF(kPadDip + 2.0f, kPadDip, kPadDip + 52.0f, kPadDip + kHeaderHeightDip);
+    rt_->DrawTextW(L"TrayLT", 6, titleFmt_, titleRect, bFg);
 
     const wchar_t* badgeText = machine_.productName[0] ? machine_.productName : L"Lenovo";
     wchar_t subBuf[96] = {};
@@ -674,7 +868,7 @@ void FlyoutWindow::Render() {
     } else {
         swprintf_s(subBuf, 96, L"%ls", badgeText);
     }
-    D2D1_RECT_F subRect = D2D1::RectF(kPadDip + 60.0f, kPadDip + 0.5f, kFlyoutWidthDip - 40.0f, kPadDip + kHeaderHeightDip);
+    D2D1_RECT_F subRect = D2D1::RectF(kPadDip + 52.0f, kPadDip + 0.5f, kFlyoutWidthDip - 40.0f, kPadDip + kHeaderHeightDip);
     rt_->DrawTextW(subBuf, static_cast<UINT32>(wcslen(subBuf)), subFmt_, subRect, bMuted);
 
     D2D1_RECT_F setRect = SettingsBtnRectDip();
@@ -744,6 +938,177 @@ void FlyoutWindow::Render() {
                 float dy = (t.rect.top + t.rect.bottom) * 0.5f;
                 rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(dx, dy), 2.5f, 2.5f),
                                  inverted ? bInvText : bBorderHov);
+            }
+        }
+    }
+
+    // Full-Width Keyboard Backlight Tile (FullRgb / SimpleBacklight / SpectrumBasic / SpectrumPrompt / Unsupported)
+    if (hasKbTile_) {
+        D2D1_ROUNDED_RECT kbRR = D2D1::RoundedRect(kbTileRect_, 7.0f, 7.0f);
+
+        if (kbMode_ == FlyoutKbMode::Unsupported || kbMode_ == FlyoutKbMode::SpectrumPrompt) {
+            EnsureUnsupportedBlurBitmap();
+            rt_->FillRoundedRectangle(kbRR, bTile);
+
+            if (unsupportedBlurBmp_) {
+                ID2D1RoundedRectangleGeometry* clipGeo = nullptr;
+                if (SUCCEEDED(d2dFactory_->CreateRoundedRectangleGeometry(kbRR, &clipGeo)) && clipGeo) {
+                    ID2D1Layer* layer = nullptr;
+                    if (SUCCEEDED(rt_->CreateLayer(&layer)) && layer) {
+                        rt_->PushLayer(D2D1::LayerParameters(kbTileRect_, clipGeo), layer);
+                        rt_->DrawBitmap(unsupportedBlurBmp_, kbTileRect_, 0.65f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+                        rt_->PopLayer();
+                        layer->Release();
+                    }
+                    clipGeo->Release();
+                }
+            }
+
+            ID2D1SolidColorBrush* bFrosted = makeBrush(0x0B0B0C, 0.68f);
+            if (bFrosted) {
+                rt_->FillRoundedRectangle(kbRR, bFrosted);
+                bFrosted->Release();
+            }
+            rt_->DrawRoundedRectangle(kbRR, bBorder, 0.9f);
+
+            const float midX = (kbTileRect_.left + kbTileRect_.right) * 0.5f;
+            if (kbMode_ == FlyoutKbMode::SpectrumPrompt) {
+                static const wchar_t kSpecTitle[] = L"Legion Spectrum is not supported yet.";
+                constexpr UINT32 kSpecLen = 37;
+                float textW = 216.0f;
+                IDWriteTextLayout* layout = nullptr;
+                if (dwFactory_ && SUCCEEDED(dwFactory_->CreateTextLayout(
+                        kSpecTitle, kSpecLen, valueFmt_, 280.0f, 20.0f, &layout)) && layout) {
+                    DWRITE_TEXT_METRICS tm{};
+                    if (SUCCEEDED(layout->GetMetrics(&tm))) {
+                        textW = tm.widthIncludingTrailingWhitespace;
+                    }
+                    layout->Release();
+                }
+                const float iconSz = 13.0f;
+                const float iconGap = 5.0f;
+                const float totalW = iconSz + iconGap + textW;
+                const float startX = midX - totalW * 0.5f;
+
+                icons_.Draw(d2dFactory_, rt_, LucideIcon::KeyboardOff,
+                            startX, kbTileRect_.top + 15.0f, iconSz, bSubText, 1.6f);
+                D2D1_RECT_F specTitleR = D2D1::RectF(startX + iconSz + iconGap, kbTileRect_.top + 12.0f,
+                                                     kbTileRect_.right - 6.0f, kbTileRect_.top + 31.0f);
+                rt_->DrawTextW(kSpecTitle, kSpecLen, valueFmt_, specTitleR, bSubText);
+
+                rt_->DrawTextW(L"Use Basic", 9, quickFmt_, kbUseBasicRect_, kbHoverUseBasic_ ? bFg : bSubText);
+                if (kbHoverUseBasic_) {
+                    rt_->DrawLine(D2D1::Point2F(kbUseBasicRect_.left + 5.0f, kbUseBasicRect_.bottom - 3.5f),
+                                  D2D1::Point2F(kbUseBasicRect_.right - 5.0f, kbUseBasicRect_.bottom - 3.5f),
+                                  bFg, 0.9f);
+                }
+
+                D2D1_RECT_F dotR = D2D1::RectF(kbUseBasicRect_.right, kbTileRect_.top + 33.0f,
+                                               kbHideRect_.left, kbTileRect_.top + 53.0f);
+                rt_->DrawTextW(L"\u00B7", 1, quickFmt_, dotR, bMuted);
+
+                rt_->DrawTextW(L"Hide", 4, quickFmt_, kbHideRect_, kbHoverHide_ ? bFg : bSubText);
+                if (kbHoverHide_) {
+                    rt_->DrawLine(D2D1::Point2F(kbHideRect_.left + 6.0f, kbHideRect_.bottom - 3.5f),
+                                  D2D1::Point2F(kbHideRect_.right - 6.0f, kbHideRect_.bottom - 3.5f),
+                                  bFg, 0.9f);
+                }
+            } else {
+                icons_.Draw(d2dFactory_, rt_, LucideIcon::KeyboardOff,
+                            midX - 78.0f, kbTileRect_.top + 15.0f, 13.0f, bSubText, 1.6f);
+                D2D1_RECT_F unsupTitleR = D2D1::RectF(midX - 60.0f, kbTileRect_.top + 12.0f,
+                                                      kbTileRect_.right - 10.0f, kbTileRect_.top + 31.0f);
+                rt_->DrawTextW(L"Device not supported", 20, valueFmt_, unsupTitleR, bSubText);
+
+                D2D1_RECT_F subMsgR = D2D1::RectF(kbTileRect_.left + 10.0f, kbTileRect_.top + 33.0f,
+                                                  kbHideRect_.left - 2.0f, kbTileRect_.top + 53.0f);
+                rt_->DrawTextW(L"No backlight detected \u00B7", 23, metaFmt_, subMsgR, bMuted);
+
+                rt_->DrawTextW(L"Hide", 4, quickFmt_, kbHideRect_, kbHoverHide_ ? bFg : bSubText);
+                if (kbHoverHide_) {
+                    rt_->DrawLine(D2D1::Point2F(kbHideRect_.left + 8.0f, kbHideRect_.bottom - 3.5f),
+                                  D2D1::Point2F(kbHideRect_.right - 8.0f, kbHideRect_.bottom - 3.5f),
+                                  bFg, 0.9f);
+                }
+            }
+        } else {
+            rt_->FillRoundedRectangle(kbRR, bTile);
+            rt_->DrawRoundedRectangle(kbRR, bBorder, 0.9f);
+
+            icons_.Draw(d2dFactory_, rt_, LucideIcon::Keyboard,
+                        kbTileRect_.left + 10.0f, kbTileRect_.top + 8.5f, 13.0f,
+                        bMuted, 1.6f);
+            D2D1_RECT_F kbTitleR = D2D1::RectF(kbTileRect_.left + 27.0f, kbTileRect_.top + 7.0f,
+                                               kbTileRect_.right - 105.0f, kbTileRect_.top + 22.0f);
+            rt_->DrawTextW(L"KEYBOARD BACKLIGHT", 18, labelFmt_, kbTitleR, bMuted);
+
+            // Right-side mode meta text ONLY for Tier 1 (FullRgb)
+            if (kbMode_ == FlyoutKbMode::FullRgb) {
+                wchar_t metaBuf[64] = {};
+                if (cfg_.activeKbPreset <= 0) {
+                    wcscpy_s(metaBuf, L"Off");
+                } else {
+                    const auto& p = cfg_.kbPresets[std::clamp(cfg_.activeKbPreset - 1, 0, 3)];
+                    KbEffect eff = (!cfg_.experimentalKbEffects && KbEffectIsExperimental(p.effect))
+                        ? KbEffect::Static : p.effect;
+                    swprintf_s(metaBuf, L"%ls \u00B7 %ls",
+                               KeyboardLighting::EffectShortLabel(eff),
+                               p.brightness == 0 ? L"Low" : L"High");
+                }
+                D2D1_RECT_F metaR = D2D1::RectF(kbTileRect_.left + 148.0f, kbTileRect_.top + 6.5f,
+                                                kbTileRect_.right - 10.0f, kbTileRect_.top + 22.5f);
+                rt_->DrawTextW(metaBuf, static_cast<UINT32>(wcslen(metaBuf)), metaFmt_, metaR, bSubText);
+            }
+
+            if (kbSegCount_ > 0) {
+                ID2D1SolidColorBrush* bSegBg = makeBrush(0x0E0E10);
+                D2D1_ROUNDED_RECT segCont = D2D1::RoundedRect(kbSegContainerRect_, 6.0f, 6.0f);
+                if (bSegBg) {
+                    rt_->FillRoundedRectangle(segCont, bSegBg);
+                    bSegBg->Release();
+                }
+                rt_->DrawRoundedRectangle(segCont, bBorder, 0.9f);
+
+                int activeIdx = 0;
+                static const wchar_t* kRgbSegs[5] = { L"Off", L"1", L"2", L"3", L"4" };
+                static const wchar_t* kSpecSegs[6] = { L"1", L"2", L"3", L"4", L"5", L"6" };
+                static const wchar_t* kWhite2Segs[2] = { L"Off", L"On" };
+                static const wchar_t* kWhite3Segs[3] = { L"Off", L"Low", L"High" };
+                const wchar_t* const* labels = kRgbSegs;
+                if (kbMode_ == FlyoutKbMode::FullRgb) {
+                    activeIdx = std::clamp(cfg_.activeKbPreset, 0, 4);
+                    labels = kRgbSegs;
+                } else if (kbMode_ == FlyoutKbMode::SpectrumBasic) {
+                    activeIdx = std::clamp(whiteKbLevel_ - 1, 0, 5);
+                    labels = kSpecSegs;
+                } else {
+                    activeIdx = std::clamp(whiteKbLevel_, 0, kbSegCount_ - 1);
+                    labels = (kbSegCount_ == 2) ? kWhite2Segs : kWhite3Segs;
+                }
+
+                for (int s = 0; s < kbSegCount_; ++s) {
+                    bool isAct = (s == activeIdx);
+                    bool isHov = (s == kbHoverSeg_);
+                    D2D1_ROUNDED_RECT sRR = D2D1::RoundedRect(kbSegRects_[s], 4.0f, 4.0f);
+                    if (isAct) {
+                        rt_->FillRoundedRectangle(sRR, isHov ? bInvHover : bInvFill);
+                    } else if (isHov) {
+                        rt_->FillRoundedRectangle(sRR, bTileHover);
+                    }
+                    rt_->DrawTextW(labels[s], static_cast<UINT32>(wcslen(labels[s])), quickFmt_,
+                                   kbSegRects_[s], isAct ? bInvText : (isHov ? bFg : bSubText));
+                }
+            }
+
+            // Gear button (Lucide Settings icon) ONLY for Tier 1 (FullRgb)
+            if (kbMode_ == FlyoutKbMode::FullRgb) {
+                D2D1_ROUNDED_RECT gearRR = D2D1::RoundedRect(kbGearRect_, 6.0f, 6.0f);
+                rt_->FillRoundedRectangle(gearRR, kbHoverGear_ ? bDropHover : bTileHover);
+                rt_->DrawRoundedRectangle(gearRR, kbHoverGear_ ? bBorderHov : bBorder, 0.9f);
+                icons_.Draw(d2dFactory_, rt_, LucideIcon::Settings,
+                            kbGearRect_.left + (kbGearRect_.right - kbGearRect_.left - 13.5f) * 0.5f,
+                            kbGearRect_.top + (kbGearRect_.bottom - kbGearRect_.top - 13.5f) * 0.5f,
+                            13.5f, kbHoverGear_ ? bFg : bSubText, 1.6f);
             }
         }
     }

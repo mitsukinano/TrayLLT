@@ -131,6 +131,13 @@ void HardwareListeners::StartWmiSubscriptions() {
             hwnd_,
             WM_APP_WINKEY_EVENT);
     }
+    if (!lightProfileSink_) {
+        lightProfileSink_ = wmi_.SubscribeIntEvent(
+            L"SELECT * FROM LENOVO_GAMEZONE_LIGHT_PROFILE_CHANGE_EVENT",
+            L"EventId",
+            hwnd_,
+            WM_APP_LIGHT_PROFILE_EVENT);
+    }
 }
 
 void HardwareListeners::StopWmiSubscriptions() {
@@ -145,6 +152,10 @@ void HardwareListeners::StopWmiSubscriptions() {
     if (winKeySink_) {
         wmi_.Unsubscribe(winKeySink_);
         winKeySink_ = nullptr;
+    }
+    if (lightProfileSink_) {
+        wmi_.Unsubscribe(lightProfileSink_);
+        lightProfileSink_ = nullptr;
     }
 }
 

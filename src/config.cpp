@@ -8,7 +8,9 @@ namespace {
 
 constexpr wchar_t kSmartFnSection[] = L"SmartFnLock";
 constexpr wchar_t kGeneralSection[] = L"General";
-constexpr wchar_t kTaskName[] = L"TrayLLT_Autorun";
+constexpr wchar_t kKeyboardSection[] = L"Keyboard";
+constexpr wchar_t kTaskName[] = L"TrayLT_Autorun";
+constexpr wchar_t kLegacyTaskName[] = L"TrayLLT_Autorun";
 
 template <typename T>
 struct ComPtr {
@@ -46,6 +48,100 @@ int ClampInt(int v, int lo, int hi) {
     if (v < lo) return lo;
     if (v > hi) return hi;
     return v;
+}
+
+int NormalizeFps(int fps) {
+    if (fps <= 20) return 15;
+    if (fps <= 45) return 30;
+    return 60;
+}
+
+uint32_t ParseHexColor(const wchar_t* s, uint32_t fallback) {
+    if (!s || s[0] == L'\0') return fallback;
+    if (s[0] == L'#') ++s;
+    wchar_t* end = nullptr;
+    unsigned long val = wcstoul(s, &end, 16);
+    if (end == s) return fallback;
+    return static_cast<uint32_t>(val & 0xFFFFFFu);
+}
+
+void ReadPresetSection(const wchar_t* iniPath, const wchar_t* section, KeyboardPresetData& out) {
+    out.brightness = ClampInt(static_cast<int>(GetPrivateProfileIntW(section, L"Brightness", out.brightness, iniPath)), 0, 1);
+    int eff = ClampInt(static_cast<int>(GetPrivateProfileIntW(section, L"Effect", static_cast<int>(out.effect), iniPath)),
+                       0, static_cast<int>(KbEffect::Temperature));
+    out.effect = static_cast<KbEffect>(eff);
+    out.speed = ClampInt(static_cast<int>(GetPrivateProfileIntW(section, L"Speed", out.speed, iniPath)), 1, 4);
+    out.direction = ClampInt(static_cast<int>(GetPrivateProfileIntW(section, L"Direction", out.direction, iniPath)), 0, 1);
+    out.targetFps = NormalizeFps(static_cast<int>(GetPrivateProfileIntW(section, L"TargetFps", out.targetFps, iniPath)));
+    out.pauseOnBattery = GetPrivateProfileIntW(section, L"PauseOnBattery", out.pauseOnBattery ? 1 : 0, iniPath) != 0;
+
+    for (int z = 0; z < 4; ++z) {
+        wchar_t key[16] = {};
+        swprintf_s(key, 16, L"Zone%d", z + 1);
+        wchar_t defHex[16] = {};
+        swprintf_s(defHex, 16, L"%06X", out.zones[z] & 0xFFFFFFu);
+        wchar_t buf[32] = {};
+        GetPrivateProfileStringW(section, key, defHex, buf, 32, iniPath);
+        out.zones[z] = ParseHexColor(buf, out.zones[z]);
+    }
+}
+
+bool WritePresetSection(const wchar_t* iniPath, const wchar_t* section, const KeyboardPresetData& in) {
+    auto writeInt = [&](const wchar_t* key, int val) -> bool {
+        wchar_t buf[32] = {};
+        swprintf_s(buf, 32, L"%d", val);
+        return WritePrivateProfileStringW(section, key, buf, iniPath) != FALSE;
+    };
+
+    bool ok = true;
+    ok &= writeInt(L"Brightness", ClampInt(in.brightness, 0, 1));
+    ok &= writeInt(L"Effect", ClampInt(static_cast<int>(in.effect), 0, static_cast<int>(KbEffect::Temperature)));
+    ok &= writeInt(L"Speed", ClampInt(in.speed, 1, 4));
+    ok &= writeInt(L"Direction", ClampInt(in.direction, 0, 1));
+    ok &= writeInt(L"TargetFps", NormalizeFps(in.targetFps));
+    ok &= writeInt(L"PauseOnBattery", in.pauseOnBattery ? 1 : 0);
+
+    for (int z = 0; z < 4; ++z) {
+        wchar_t key[16] = {};
+        swprintf_s(key, 16, L"Zone%d", z + 1);
+        wchar_t val[16] = {};
+        swprintf_s(val, 16, L"%06X", in.zones[z] & 0xFFFFFFu);
+        ok &= (WritePrivateProfileStringW(section, key, val, iniPath) != FALSE);
+    }
+    return ok;
+}
+
+void SeedDefaultKeyboardPresets(KeyboardPresetData presets[4]) {
+    // Preset 1: Static cool blue-purple gradient
+    presets[0] = KeyboardPresetData{};
+    presets[0].brightness = 1;
+    presets[0].effect = KbEffect::Static;
+    presets[0].zones[0] = 0x38BDF8;
+    presets[0].zones[1] = 0x818CF8;
+    presets[0].zones[2] = 0xC084FC;
+    presets[0].zones[3] = 0xF472B6;
+
+    // Preset 2: Static soft white
+    presets[1] = KeyboardPresetData{};
+    presets[1].brightness = 1;
+    presets[1].effect = KbEffect::Static;
+    presets[1].zones[0] = 0xFFFFFF;
+    presets[1].zones[1] = 0xFFFFFF;
+    presets[1].zones[2] = 0xFFFFFF;
+    presets[1].zones[3] = 0xFFFFFF;
+
+    // Preset 3: Smooth rainbow
+    presets[2] = KeyboardPresetData{};
+    presets[2].brightness = 1;
+    presets[2].effect = KbEffect::Smooth;
+    presets[2].speed = 2;
+
+    // Preset 4: Wave
+    presets[3] = KeyboardPresetData{};
+    presets[3].brightness = 1;
+    presets[3].effect = KbEffect::Wave;
+    presets[3].speed = 2;
+    presets[3].direction = 0;
 }
 
 bool GetCurrentUserDomainName(wchar_t* outBuf, DWORD cap) {
@@ -120,6 +216,16 @@ void GetIniPath(wchar_t* outPath, DWORD cap) {
     wchar_t dir[MAX_PATH] = {};
     GetExeDirectory(dir, MAX_PATH);
     if (dir[0] != L'\0') {
+        swprintf_s(outPath, cap, L"%ls\\TrayLT.ini", dir);
+    } else {
+        swprintf_s(outPath, cap, L"TrayLT.ini");
+    }
+}
+
+void GetLegacyIniPath(wchar_t* outPath, DWORD cap) {
+    wchar_t dir[MAX_PATH] = {};
+    GetExeDirectory(dir, MAX_PATH);
+    if (dir[0] != L'\0') {
         swprintf_s(outPath, cap, L"%ls\\TrayLLT.ini", dir);
     } else {
         swprintf_s(outPath, cap, L"TrayLLT.ini");
@@ -128,14 +234,28 @@ void GetIniPath(wchar_t* outPath, DWORD cap) {
 
 AppConfig LoadConfig(bool* outIsFirstRun, bool* outHasOnboardingKey) {
     wchar_t iniPath[MAX_PATH] = {};
+    wchar_t legacyPath[MAX_PATH] = {};
     GetIniPath(iniPath, MAX_PATH);
+    GetLegacyIniPath(legacyPath, MAX_PATH);
 
-    const bool existed = (GetFileAttributesW(iniPath) != INVALID_FILE_ATTRIBUTES);
+    bool existed = (GetFileAttributesW(iniPath) != INVALID_FILE_ATTRIBUTES);
+    if (!existed && GetFileAttributesW(legacyPath) != INVALID_FILE_ATTRIBUTES) {
+        if (CopyFileW(legacyPath, iniPath, TRUE)) {
+            if (GetFileAttributesW(iniPath) != INVALID_FILE_ATTRIBUTES) {
+                DeleteFileW(legacyPath);
+                existed = true;
+            }
+        } else if (MoveFileW(legacyPath, iniPath)) {
+            existed = true;
+        }
+    }
+
     if (outIsFirstRun) {
         *outIsFirstRun = !existed;
     }
 
     AppConfig cfg;
+    SeedDefaultKeyboardPresets(cfg.kbPresets);
     cfg.smartFnEnabled = GetPrivateProfileIntW(kSmartFnSection, L"Enabled", 1, iniPath) != 0;
     cfg.triggerCtrl = GetPrivateProfileIntW(kSmartFnSection, L"TriggerCtrl", 1, iniPath) != 0;
     cfg.triggerAlt = GetPrivateProfileIntW(kSmartFnSection, L"TriggerAlt", 1, iniPath) != 0;
@@ -171,6 +291,43 @@ AppConfig LoadConfig(bool* outIsFirstRun, bool* outHasOnboardingKey) {
     }
     cfg.onboardingCompleted = (onboardingRaw == 1);
 
+    cfg.activeKbPreset = ClampInt(
+        static_cast<int>(GetPrivateProfileIntW(kKeyboardSection, L"ActivePreset", 0, iniPath)), 0, 4);
+    cfg.experimentalKbEffects = GetPrivateProfileIntW(kKeyboardSection, L"ExperimentalEffects", 0, iniPath) != 0;
+    cfg.hideKbTile = GetPrivateProfileIntW(kKeyboardSection, L"HideTile", 0, iniPath) != 0;
+    cfg.forceEnableKb = GetPrivateProfileIntW(kKeyboardSection, L"ForceEnable", 0, iniPath) != 0;
+    cfg.spectrumBasicMode = GetPrivateProfileIntW(kKeyboardSection, L"SpectrumBasic", 0, iniPath) != 0;
+    {
+        wchar_t savedBuf[256] = {};
+        GetPrivateProfileStringW(kKeyboardSection, L"SavedColors", L"", savedBuf, 256, iniPath);
+        if (savedBuf[0] != L'\0') {
+            int count = 0;
+            const wchar_t* cur = savedBuf;
+            while (*cur != L'\0' && count < 9) {
+                while (*cur == L' ' || *cur == L',') ++cur;
+                if (*cur == L'\0') break;
+                const wchar_t* start = cur;
+                while (*cur != L'\0' && *cur != L',') ++cur;
+                wchar_t tok[16] = {};
+                size_t len = static_cast<size_t>(cur - start);
+                if (len > 15) len = 15;
+                wcsncpy_s(tok, 16, start, len);
+                uint32_t parsed = ParseHexColor(tok, 0xFFFFFFFFu);
+                if (parsed <= 0xFFFFFFu) {
+                    cfg.savedKbColors[count++] = parsed;
+                }
+            }
+            if (count > 0) {
+                cfg.savedKbColorCount = count;
+            }
+        }
+    }
+    for (int i = 0; i < 4; ++i) {
+        wchar_t sec[32] = {};
+        swprintf_s(sec, 32, L"KeyboardPreset%d", i + 1);
+        ReadPresetSection(iniPath, sec, cfg.kbPresets[i]);
+    }
+
     if (!existed) {
         SaveConfig(cfg);
     }
@@ -205,6 +362,66 @@ void SaveConfig(const AppConfig& cfg) {
     writeInt(kGeneralSection, L"BatteryDefault", cfg.batteryDefault);
     writeInt(kGeneralSection, L"ACDefault", cfg.acDefault);
     writeInt(kGeneralSection, L"OnboardingCompleted", cfg.onboardingCompleted ? 1 : 0);
+
+    writeInt(kKeyboardSection, L"ActivePreset", ClampInt(cfg.activeKbPreset, 0, 4));
+    writeInt(kKeyboardSection, L"ExperimentalEffects", cfg.experimentalKbEffects ? 1 : 0);
+    writeInt(kKeyboardSection, L"HideTile", cfg.hideKbTile ? 1 : 0);
+    writeInt(kKeyboardSection, L"ForceEnable", cfg.forceEnableKb ? 1 : 0);
+    writeInt(kKeyboardSection, L"SpectrumBasic", cfg.spectrumBasicMode ? 1 : 0);
+    {
+        wchar_t savedBuf[256] = {};
+        int count = ClampInt(cfg.savedKbColorCount, 0, 9);
+        for (int i = 0; i < count; ++i) {
+            wchar_t hex[12] = {};
+            swprintf_s(hex, 12, i == 0 ? L"%06X" : L",%06X", cfg.savedKbColors[i] & 0xFFFFFFu);
+            wcscat_s(savedBuf, 256, hex);
+        }
+        WritePrivateProfileStringW(kKeyboardSection, L"SavedColors", savedBuf, iniPath);
+    }
+    for (int i = 0; i < 4; ++i) {
+        wchar_t sec[32] = {};
+        swprintf_s(sec, 32, L"KeyboardPreset%d", i + 1);
+        WritePresetSection(iniPath, sec, cfg.kbPresets[i]);
+    }
+}
+
+bool LoadKeyboardPresetFile(const wchar_t* path, KeyboardPresetData& out) {
+    if (!path || path[0] == L'\0') return false;
+    if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) return false;
+    ReadPresetSection(path, L"KeyboardPreset", out);
+    return true;
+}
+
+bool SaveKeyboardPresetFile(const wchar_t* path, const KeyboardPresetData& in) {
+    if (!path || path[0] == L'\0') return false;
+    return WritePresetSection(path, L"KeyboardPreset", in);
+}
+
+void MigrateLegacyAutorunIfNeeded() {
+    ComPtr<ITaskService> svc;
+    ComPtr<ITaskFolder> root;
+    if (!ConnectTaskFolder(svc, root)) return;
+
+    ComPtr<IRegisteredTask> legacyTask;
+    ScopedBstr legacyName(kLegacyTaskName);
+    if (FAILED(root->GetTask(legacyName, legacyTask.Put())) || !legacyTask) {
+        return;
+    }
+
+    VARIANT_BOOL legacyEnabled = VARIANT_FALSE;
+    legacyTask->get_Enabled(&legacyEnabled);
+
+    ComPtr<IRegisteredTask> newTask;
+    ScopedBstr newName(kTaskName);
+    bool newExists = SUCCEEDED(root->GetTask(newName, newTask.Put())) && newTask;
+
+    if (!newExists && legacyEnabled == VARIANT_TRUE) {
+        if (SetRunAtStartup(true)) {
+            root->DeleteTask(legacyName, 0);
+        }
+    } else {
+        root->DeleteTask(legacyName, 0);
+    }
 }
 
 bool IsRunAtStartupEnabled() {
@@ -215,7 +432,17 @@ bool IsRunAtStartupEnabled() {
     ComPtr<IRegisteredTask> task;
     ScopedBstr taskName(kTaskName);
     HRESULT hr = root->GetTask(taskName, task.Put());
-    if (FAILED(hr) || !task) return false;
+    if (FAILED(hr) || !task) {
+        ComPtr<IRegisteredTask> legacyTask;
+        ScopedBstr legacyName(kLegacyTaskName);
+        if (SUCCEEDED(root->GetTask(legacyName, legacyTask.Put())) && legacyTask) {
+            VARIANT_BOOL enabled = VARIANT_FALSE;
+            if (SUCCEEDED(legacyTask->get_Enabled(&enabled)) && enabled == VARIANT_TRUE) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     VARIANT_BOOL enabled = VARIANT_FALSE;
     if (FAILED(task->get_Enabled(&enabled))) return false;
@@ -228,8 +455,10 @@ bool SetRunAtStartup(bool enable) {
     if (!ConnectTaskFolder(svc, root)) return false;
 
     ScopedBstr taskName(kTaskName);
+    ScopedBstr legacyName(kLegacyTaskName);
     if (!enable) {
         HRESULT hr = root->DeleteTask(taskName, 0);
+        root->DeleteTask(legacyName, 0);
         return SUCCEEDED(hr) || hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
     }
 
@@ -247,7 +476,7 @@ bool SetRunAtStartup(bool enable) {
 
     ComPtr<IRegistrationInfo> regInfo;
     if (SUCCEEDED(def->get_RegistrationInfo(regInfo.Put())) && regInfo) {
-        ScopedBstr author(L"TrayLLT");
+        ScopedBstr author(L"TrayLT");
         regInfo->put_Author(author);
     }
 
@@ -305,6 +534,9 @@ bool SetRunAtStartup(bool enable) {
     HRESULT hr = root->RegisterTaskDefinition(
         taskName, def.ptr, TASK_CREATE_OR_UPDATE,
         empty, empty, TASK_LOGON_INTERACTIVE_TOKEN, empty, regTask.Put());
+    if (SUCCEEDED(hr)) {
+        root->DeleteTask(legacyName, 0);
+    }
     return SUCCEEDED(hr);
 }
 

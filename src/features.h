@@ -63,6 +63,8 @@ struct FeatureCapabilities {
     bool powerMode = false;
     bool useThinkBookIts = false;
     bool legacyIts = false;
+    bool extremeMode = false;
+    bool customMode = false;
     PowerModeState powerModes[5] = {};
     int powerModeCount = 0;
     bool hasQuietToPerfBug = false;
@@ -81,7 +83,14 @@ struct FeatureCapabilities {
     GpuWorkingModeState gpuModes[5] = {};
     int gpuModeCount = 0;
 
+    bool whiteBacklight = false;
+    int  whiteBacklightMaxLevel = 0;
+    bool portsLight = false;
+    bool logoLight = false;
+    bool powerLed = false;
+
     bool IsGpuModeSupported() const { return gpuModeCount > 0; }
+    bool HasAnyChassisLed() const { return portsLight || logoLight || powerLed; }
 };
 
 struct FeatureSnapshot {
@@ -108,6 +117,58 @@ public:
 
     void DetectCapabilities();
     const FeatureCapabilities& Capabilities() const { return caps_; }
+    WmiClient& Wmi() { return wmi_; }
+    EnergyDriverClient& Driver() { return driver_; }
+
+    template <typename T>
+    static bool ResolveOrderedFallback(
+        T requested,
+        const T* supported,
+        int supportedCount,
+        const T* orderedAll,
+        int orderedCount,
+        T& outResolved) {
+        if (!supported || supportedCount <= 0) return false;
+        auto isSupported = [&](T v) -> bool {
+            for (int i = 0; i < supportedCount; ++i) {
+                if (supported[i] == v) return true;
+            }
+            return false;
+        };
+        if (isSupported(requested)) {
+            outResolved = requested;
+            return true;
+        }
+        int reqIdx = -1;
+        for (int i = 0; i < orderedCount; ++i) {
+            if (orderedAll[i] == requested) {
+                reqIdx = i;
+                break;
+            }
+        }
+        if (reqIdx >= 0) {
+            // Ordered fallback (1 > 2 > 3): try next higher option first.
+            for (int i = reqIdx + 1; i < orderedCount; ++i) {
+                if (isSupported(orderedAll[i])) {
+                    outResolved = orderedAll[i];
+                    return true;
+                }
+            }
+            // If no later option exists, fall back to nearest prior supported option.
+            for (int i = reqIdx - 1; i >= 0; --i) {
+                if (isSupported(orderedAll[i])) {
+                    outResolved = orderedAll[i];
+                    return true;
+                }
+            }
+        }
+        outResolved = supported[0];
+        return true;
+    }
+
+    bool IsPowerModeSupported(PowerModeState mode) const;
+    bool ResolvePowerMode(PowerModeState requested, PowerModeState& outResolved) const;
+    bool ResolveGpuMode(GpuWorkingModeState requested, GpuWorkingModeState& outResolved) const;
 
     FeatureSnapshot ReadSnapshot(bool cachedFnLockValid = false, bool cachedFnLockOn = false);
 
