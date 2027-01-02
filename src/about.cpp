@@ -20,10 +20,10 @@ constexpr float kAboutClientH = 374.0f;
 
 constexpr wchar_t kAppVersionText[] = L"v0.4.0";
 constexpr wchar_t kAuthorHandle[]   = L"@mitsukinano";
-constexpr wchar_t kRepoSlug[]       = L"mitsukinano/TrayLLT";
+constexpr wchar_t kRepoSlug[]       = L"mitsukinano/TrayLT";
 constexpr wchar_t kLicenseText[]    = L"GPL-3.0";
 constexpr wchar_t kAuthorUrl[]      = L"https://github.com/mitsukinano";
-constexpr wchar_t kRepoUrl[]        = L"https://github.com/mitsukinano/TrayLLT";
+constexpr wchar_t kRepoUrl[]        = L"https://github.com/mitsukinano/TrayLT";
 
 enum AboutHitId : int {
     HitNone = -1,
