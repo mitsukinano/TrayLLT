@@ -6,9 +6,9 @@
 &nbsp;&nbsp;&nbsp;
 <img src="https://raw.githubusercontent.com/ziglang/logo/master/zig-mark.svg" width="56" alt="Zig" />
 
-# TrayLLT
+# TrayLT
 
-**Native C++ system-tray companion for daily Lenovo Legion Toolkit toggles, modes, Smart Fn Lock, and OSD notifications**
+**Native C++ system-tray companion for daily Lenovo hardware toggles, power/GPU modes, keyboard lighting, Smart Fn Lock, and OSD notifications**
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011%20(x64)-0078D6?style=for-the-badge&logo=windows11&logoColor=white)](#requirements)
 [![Language](https://img.shields.io/badge/C%2B%2B-20-00599C?style=for-the-badge&logo=cplusplus&logoColor=white)](#build-from-source)
@@ -17,7 +17,12 @@
 
 <br/>
 
-<img src="assets/preview.jpg" width="380" alt="TrayLLT Quick Panel and Tray Icon" />
+<table>
+  <tr>
+    <td align="center"><img src="assets/preview.png" width="300" alt="TrayLT Quick Panel" /></td>
+    <td align="center"><img src="assets/preview-keyboard.png" width="520" alt="TrayLT Keyboard and Lighting Window" /></td>
+  </tr>
+</table>
 
 </div>
 
@@ -25,33 +30,40 @@
 
 > [!NOTE]
 > Personal utility built with [Google Antigravity](https://antigravity.google/).
-> Verified on **Lenovo LOQ 15IRX9 (`83DV`, Windows 11)**. Other Lenovo models follow LLT's WMI/IOCTL compatibility mapping (untested; Fn Lock mapping can be overridden via `InvertHardwareState` in `TrayLLT.ini`). Provided as-is under GPL-3.0.
+> Verified on **Lenovo LOQ 15IRX9 (`83DV`, Windows 11)**. Other Lenovo models follow LLT's WMI/IOCTL compatibility mapping (untested; Fn Lock mapping can be overridden via `InvertHardwareState` in `TrayLT.ini`). Provided as-is under GPL-3.0.
+> Renamed from **TrayLLT** to **TrayLT** in `v0.4.0`. Existing `TrayLLT.ini` files and `TrayLLT_Autorun` scheduled tasks are migrated automatically on first launch.
 
 > [!IMPORTANT]
-> **Lighter replacement for Lenovo Legion Toolkit focused on core daily controls.** TrayLLT keeps only core hardware toggles, power/GPU modes, Smart Fn Lock, OSD notifications, and initial laptop setup instead of replicating every feature from [Lenovo Legion Toolkit](https://github.com/LenovoLegionToolkit-Team/LenovoLegionToolkit).
-> Initial laptop setup (system/driver verification and reversibly disabling conflicting `Lenovo Vantage`, `Lenovo Fn & Function Keys`, `Legion Zone`, and `Legion Space` services, scheduled tasks, and startup entries) is now built into TrayLLT via the Setup Assistant, so full LLT is no longer required for setup. However, TrayLLT does not cover all LLT features yet: keyboard RGB lighting, custom TDP/fan curves (God Mode), display controls, GPU overclocking, and automation actions are not available. A future update may expand coverage further.
+> **Focused native companion inspired by Lenovo Legion Toolkit.** TrayLT covers daily hardware toggles, power/GPU modes, 4-Zone RGB and white keyboard backlight controls, Smart Fn Lock, OSD notifications, and initial laptop setup instead of replicating every feature from [Lenovo Legion Toolkit](https://github.com/LenovoLegionToolkit-Team/LenovoLegionToolkit).
+> Initial laptop setup (system/driver verification and reversibly disabling conflicting `Lenovo Vantage`, `Lenovo Fn & Function Keys`, `Legion Zone`, and `Legion Space` services, scheduled tasks, and startup entries) is built into TrayLT via the Setup Assistant, so full LLT is not required for initial setup. Full Legion Spectrum (>4-zone/per-key) color editing, custom TDP/fan curves (God Mode), display controls, GPU overclocking, and automation rules are not available yet.
 > If only Smart Fn Lock is needed (without tray controls or elevation), see the standalone [SmartFnLock](https://github.com/mitsukinano/SmartFnLock) repository.
 
 ---
 
 ## Architecture
 
-A single native Windows process exposes a tray quick panel, an app settings context menu, floating OSD notifications, a guided setup assistant, an `About` dialog, and a low-latency `SmartFnLock` worker thread talking directly to `\\.\EnergyDrv`, `root\WMI`, Core Audio, UEFI firmware variables, and Windows SCM / Task Scheduler APIs.
+A single native Windows process exposes a tray quick panel, an app settings context menu, a Keyboard & Lighting window, floating OSD notifications, a guided setup assistant, an `About` dialog, and a low-latency `SmartFnLock` worker thread talking directly to `\\.\EnergyDrv`, `root\WMI`, USB HID, Core Audio, UEFI firmware variables, and Windows SCM / Task Scheduler APIs.
 
 ```mermaid
 flowchart LR
     Tray["System Tray Icon"] -->|Left Click| Flyout["Tray Flyout (Direct2D)"]
     Tray -->|Right Click| Menu["App Settings Menu"]
+    Flyout --> KbWin["Keyboard & Lighting Window"]
     Menu --> Setup["Setup Assistant + About"]
     Setup --> Disabler["SCM / Task Scheduler / Registry Disabler"]
     Flyout --> Features["Feature Manager"]
+    KbWin --> KbLight["Keyboard Lighting + RGB Streamer"]
     Listeners["DriverKey + WMI Listeners"] --> Features
+    Listeners --> KbLight
     Listeners --> OSD["Floating OSD Popup"]
     Features --> OSD
+    KbLight --> OSD
     Features --> Energy["\\\\.\\EnergyDrv (IOCTLs)"]
     Features --> WMI["root\\WMI (GameZone / OtherMethod / Utility)"]
     Features --> Audio["Core Audio (Microphone)"]
     Features --> UEFI["UEFI Variable (Flip To Start)"]
+    KbLight --> Hid["USB HID (4-Zone RGB / Spectrum)"]
+    KbLight --> Energy
     Hook["WH_KEYBOARD_LL Hook"] --> SmartFn["SmartFnLock Worker Thread"]
     SmartFn --> Energy
 ```
@@ -69,24 +81,29 @@ flowchart LR
   - **Overnight Battery Charging:** `\\.\EnergyDrv` IOCTL (`0x83102150`)
   - **Flip To Start:** `CapabilityData` WMI (`0x00030000`) or UEFI `FBSWIF` fallback
 - **Mode Selectors (Left-Click Tray Flyout):**
-  - **Power Mode:** `Quiet`, `Balance`, `Performance` (and `Extreme` where supported), synced with Windows Power Mode overlay
+  - **Power Mode:** `Quiet`, `Balance`, `Performance`, `Extreme`, and `Custom` (detected per device with ordered fallback), synced with Windows Power Mode overlay
   - **Battery Mode:** `Conservation`, `Normal`, `Rapid Charge` (`0x831020F8`)
   - **Always on USB:** `Off`, `When Sleeping`, `Always`
   - **Instant Boot:** `Off`, `AC Adapter`, `USB-PD`, `AC + USB-PD`
   - **GPU Working Mode:** `Hybrid`, `Hybrid-iGPU`, `Hybrid-Auto`, `dGPU` (and `UMA` where BIOS supports it)
+- **Keyboard Backlight & Lighting:**
+  - **4-Zone RGB (HID `0x048D:0xC9xx`):** Quick Panel preset switcher (`Off`, `1`..`4`) synced with `Fn+Space`, plus a dedicated Keyboard & Lighting window with stock hardware effects (`Static`, `Breath`, `Smooth`, `Wave`), optional experimental software effects (`Lightning`, `Ambient`, `Smooth Wave`, `Swipe`, `Disco`, `Christmas`, `Fade`, `Ripple`, `Temperature`) with Target FPS and Pause on Battery, inline dark color picker (`RGB`/`HEX` dropdown, selectable inputs, Saved Colors), `.ini` profile Save/Load, and chassis LED toggles where supported
+  - **White Backlight (1-step / 2-step):** Full-width `Off | On` or `Off | Low | High` control via `\\.\EnergyDrv` (`0x83102144`) / WMI
+  - **Legion Spectrum (>4-Zone / Per-Key):** Displays an unsupported prompt with `Use Basic` (firmware profile switcher `1` through `6` without altering brightness, colors, or `Fn+Space`) or `Hide`
+  - **Unsupported Devices:** Displays a frosted unsupported notice with a one-click `Hide` option
 - **Smart Fn Lock (Integrated from [SmartFnLock](https://github.com/mitsukinano/SmartFnLock)):**
   - Temporarily turns Fn Lock `OFF` while `Ctrl`, `Alt`, or `Shift` is held, then restores `ON` on release
   - Zero-allocation `WH_KEYBOARD_LL` callback, `THREAD_PRIORITY_ABOVE_NORMAL` worker thread, cached state, `0 ms` default hold threshold
 - **Floating OSD Notifications:**
-  - Borderless, non-activating monochrome OSD popup (with mode accent and thermal level dots for Power Mode) triggered by flyout changes, hardware Fn hotkeys (`Fn+Q`, `Fn+Esc`, `Fn+F4`, `Fn+F10`, camera toggle, Win Key Lock), `Caps Lock`, and `Num Lock`
+  - Borderless, non-activating monochrome OSD popup (with mode accent and thermal level dots for Power Mode, and 3-level sun indicator for keyboard backlight) triggered by flyout changes, hardware Fn hotkeys (`Fn+Q`, `Fn+Space`, `Fn+Esc`, `Fn+F4`, `Fn+F10`, camera toggle, Win Key Lock), `Caps Lock`, and `Num Lock`
 - **Setup Assistant & Conflicting Software Disabler:**
-  - Guided 5-step onboarding (`TrayLLT.exe --setup`, auto-open on first run/active conflicts, or tray menu -> `Setup Assistant...`) to inspect `EnergyDrv`/WMI status and reversibly disable conflicting `Lenovo Vantage`, `Lenovo Fn & Function Keys`, `Legion Zone`, and `Legion Space` services, scheduled tasks, and startup entries
+  - Guided 5-step onboarding (`TrayLT.exe --setup`, auto-open on first run/active conflicts, or tray menu -> `Setup Assistant...`) to inspect `EnergyDrv`/WMI status and reversibly disable conflicting `Lenovo Vantage`, `Lenovo Fn & Function Keys`, `Legion Zone`, and `Legion Space` services, scheduled tasks, and startup entries
 - **System Integration:**
-  - Elevated manifest (`requireAdministrator`) with Task Scheduler startup entry (`HIGHEST` privilege, no UAC prompt at logon)
-  - App-settings context menu (`Switch Mode`, `Power Options`, `Smart Fn Lock`, `Notifications`, `Tray Icon`, `Setup Assistant...`, `Run at Windows Startup`, `Advanced >` probe & config, `About TrayLLT`, `Exit`)
-  - Portable `TrayLLT.ini` configuration next to the executable
-  - `About TrayLLT` dialog from the tray menu showing version, developer GitHub profile (`@mitsukinano`), repository link, and license
-  - Hardware capability probe and driver benchmark via `TrayLLT.exe --probe` or `Advanced -> Hardware Probe & Benchmark...`
+  - Elevated manifest (`requireAdministrator`) with Task Scheduler startup entry (`TrayLT_Autorun`, `HIGHEST` privilege, no UAC prompt at logon)
+  - App-settings context menu (`Switch Mode`, `Power Options`, `Smart Fn Lock`, `Notifications`, `Tray Icon`, `Setup Assistant...`, `Run at Windows Startup`, `Advanced >` probe & config, `About TrayLT`, `Exit`)
+  - Portable `TrayLT.ini` configuration next to the executable (auto-migrates legacy `TrayLLT.ini`)
+  - `About TrayLT` dialog from the tray menu showing version, developer GitHub profile (`@mitsukinano`), repository link, and license
+  - Hardware capability probe and driver benchmark via `TrayLT.exe --probe` or `Advanced -> Hardware Probe & Benchmark...`
 
 ---
 
@@ -97,16 +114,16 @@ flowchart LR
 - Administrator privileges (required for `root\WMI` methods, UEFI `FBSWIF`, and elevated-window `SmartFnLock` hooks)
 
 > [!TIP]
-> Run `TrayLLT.exe --probe` from an elevated terminal to inspect supported features and driver latency on the machine.
+> Run `TrayLT.exe --probe` from an elevated terminal to inspect supported features and driver latency on the machine.
 
 > [!NOTE]
 > Prebuilt binaries from GitHub Releases are unsigned and request Administrator elevation while using global keyboard hooks and kernel driver IOCTLs, which may trigger Windows SmartScreen or AV heuristics. Verify the release SHA-256 checksum or compile locally from source using `build.bat`.
 
 ---
 
-## Configuration (`TrayLLT.ini`)
+## Configuration (`TrayLT.ini`)
 
-Created automatically next to `TrayLLT.exe` on first run:
+Created automatically next to `TrayLT.exe` on first run (migrated automatically from `TrayLLT.ini` if present):
 
 ```ini
 [SmartFnLock]
@@ -128,12 +145,22 @@ TrayIconStyle=0
 BatteryDefault=-1
 ACDefault=-1
 OnboardingCompleted=1
+
+[Keyboard]
+ActivePreset=0
+ExperimentalEffects=0
+HideTile=0
+ForceEnable=0
+SpectrumBasic=0
 ```
 
 - `InvertHardwareState`: `-1` = auto-detect from BIOS registry, `0` = force normal (`0xE` On / `0xF` Off), `1` = force inverted.
 - `NotificationPosition`: `0` = Bottom Right, `1` = Bottom Center, `2` = Top Right, `3` = Top Center.
 - `TrayIconStyle`: `0` = Monochrome (Off), `1` = Accent (`L.` + dot tinted to active Power Mode with subtle glow), `2` = Letter Badge (`5x7` `Q`/`B`/`P`/`E`/`C`/`?`). Legacy `ShowModeIcon=1` maps to `2` on load.
-- `BatteryDefault` / `ACDefault`: `-1` = Unchanged, `0` = Quiet, `1` = Balance, `2` = Performance, `223` = Extreme.
+- `BatteryDefault` / `ACDefault`: `-1` = Unchanged, `0` = Quiet, `1` = Balance, `2` = Performance, `223` = Extreme, `254` = Custom.
+- `[Keyboard]` `HideTile`: `0` = show the Keyboard Backlight tile in the Quick Panel, `1` = hide it (also set automatically when clicking `Hide` on an unsupported device; set back to `0` to restore the tile).
+- `[Keyboard]` `ForceEnable`: `0` = require detected 4-Zone RGB hardware for full RGB controls and settings, `1` = override hardware detection to unlock the full RGB tile and Keyboard & Lighting window manually.
+- `[Keyboard]` `SpectrumBasic`: `0` = show the Legion Spectrum unsupported prompt (`Use Basic` / `Hide`) on >4-zone or per-key Spectrum keyboards, `1` = enable the basic firmware profile switcher (`1` through `6`) without modifying brightness, colors, or `Fn+Space` behavior.
 
 ---
 
@@ -146,7 +173,7 @@ Right-click the tray icon on supported systems to open **Switch Mode**, configur
   - **Accent:** Borderless `L.` glyph colored by the active power mode with a subtle glow.
   - **Letter Badge:** Solid `5x7` mode badge (`Q` = Quiet, `B` = Balance, `P` = Performance, `E` = Extreme, `C` = Custom, `?` = unknown/unconfirmed).
 - **Battery Default & Plugged-in Default:** Both start at **Unchanged** (`-1`). A selected default applies at startup, when AC/battery power source changes, or when changing the active source default. Manual overrides persist across repeated power notifications. Battery restrictions still apply unless **Allow Performance on Battery** is enabled.
-- **ThinkBook ITS Fallback:** If Lenovo GameZone WMI cannot supply a power mode, TrayLLT probes `LenovoProcessManagement` `PowerSlider` (version `8192` or newer) or `LITSSVC` (`ControlService` requests). **Power Options -> Power Mode Diagnostics...** inspects active interfaces and registry readings without modifying modes. In ITS mode TrayLLT skips raw `EnergyDrv` key registration so Lenovo Hotkeys can continue handling `Fn+Q`, while WMI notifications remain active. Register mappings follow [ThinkBook Toolkit](https://github.com/lhzlhz419/ThinkBookToolkit).
+- **ThinkBook ITS Fallback:** If Lenovo GameZone WMI cannot supply a power mode, TrayLT probes `LenovoProcessManagement` `PowerSlider` (version `8192` or newer) or `LITSSVC` (`ControlService` requests). **Power Options -> Power Mode Diagnostics...** inspects active interfaces and registry readings without modifying modes. In ITS mode TrayLT skips raw `EnergyDrv` key registration so Lenovo Hotkeys can continue handling `Fn+Q`, while WMI notifications remain active. Register mappings follow [ThinkBook Toolkit](https://github.com/lhzlhz419/ThinkBookToolkit).
 
 ---
 
@@ -184,7 +211,18 @@ build.bat
     </td>
     <td>
       <strong><a href="https://github.com/mitsukinano/SmartFnLock">SmartFnLock</a></strong><br/>
-      Standalone Smart Fn Lock utility whose <code>\\.\EnergyDrv</code> client and modifier-override engine are integrated into TrayLLT.
+      Standalone Smart Fn Lock utility whose <code>\\.\EnergyDrv</code> client and modifier-override engine are integrated into TrayLT.
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="110">
+      <a href="https://github.com/4JX/L5P-Keyboard-RGB">
+        <img src="https://cdn.jsdelivr.net/gh/devicons/devicon/icons/rust/rust-original.svg" width="48" alt="L5P-Keyboard-RGB" />
+      </a>
+    </td>
+    <td>
+      <strong><a href="https://github.com/4JX/L5P-Keyboard-RGB">L5P-Keyboard-RGB</a></strong><br/>
+      Reference for 4-Zone ITE USB HID packet structure and software-streamed RGB effects.
     </td>
   </tr>
   <tr>
@@ -195,7 +233,7 @@ build.bat
     </td>
     <td>
       <strong><a href="https://lucide.dev/">Lucide Icons</a></strong><br/>
-      Vector icons (ISC/MIT) compiled into Direct2D geometries for the quick panel and floating OSD.
+      Vector icons (ISC/MIT) compiled into Direct2D geometries for the quick panel, keyboard lighting window, and floating OSD.
     </td>
   </tr>
   <tr>

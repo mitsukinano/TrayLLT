@@ -7,8 +7,9 @@
 *.pdb
 *.ilk
 
-# Local runtime config
-TrayLLT.ini
+# Local runtime config & workspace notes
+*.ini
+_REF ONBOARDING/
 
 # Zig build cache / output
 .zig-cache/

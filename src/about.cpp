@@ -12,13 +12,13 @@
 
 namespace {
 
-constexpr wchar_t kAboutClassName[] = L"TrayLLT_AboutWindowClass";
+constexpr wchar_t kAboutClassName[] = L"TrayLT_AboutWindowClass";
 constexpr UINT WM_APP_AVATAR_READY = WM_APP + 62;
 
 constexpr float kAboutClientW = 360.0f;
 constexpr float kAboutClientH = 374.0f;
 
-constexpr wchar_t kAppVersionText[] = L"v0.3.0";
+constexpr wchar_t kAppVersionText[] = L"v0.4.0";
 constexpr wchar_t kAuthorHandle[]   = L"@mitsukinano";
 constexpr wchar_t kRepoSlug[]       = L"mitsukinano/TrayLLT";
 constexpr wchar_t kLicenseText[]    = L"GPL-3.0";
@@ -39,7 +39,7 @@ bool BuildCachedAvatarPath(wchar_t* outPath, DWORD cap, bool createDir) {
     if (n == 0 || n >= MAX_PATH) return false;
 
     wchar_t dir[MAX_PATH] = {};
-    swprintf_s(dir, MAX_PATH, L"%ls\\TrayLLT", localApp);
+    swprintf_s(dir, MAX_PATH, L"%ls\\TrayLT", localApp);
     if (createDir) {
         CreateDirectoryW(dir, nullptr);
     }
@@ -128,14 +128,14 @@ DWORD WINAPI AvatarSyncWorkerProc(LPVOID param) {
     HWND notifyHwnd = reinterpret_cast<HWND>(param);
 
     HINTERNET hSession = WinHttpOpen(
-        L"TrayLLT/0.3",
+        L"TrayLT/0.3",
         WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
         WINHTTP_NO_PROXY_NAME,
         WINHTTP_NO_PROXY_BYPASS,
         0);
     if (!hSession) {
         hSession = WinHttpOpen(
-            L"TrayLLT/0.3",
+            L"TrayLT/0.3",
             WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
             WINHTTP_NO_PROXY_NAME,
             WINHTTP_NO_PROXY_BYPASS,
@@ -238,7 +238,7 @@ bool AboutWindow::Init(HINSTANCE hInst) {
     hwnd_ = CreateWindowExW(
         0,
         kAboutClassName,
-        L"About TrayLLT",
+        L"About TrayLT",
         kStyle,
         CW_USEDEFAULT, CW_USEDEFAULT, 376, 412,
         nullptr, nullptr, hInst_, this);
@@ -537,7 +537,7 @@ void AboutWindow::Render() {
     if (avatarRing) rt_->DrawEllipse(avatarCircle, avatarRing, 1.2f);
 
     if (whiteBrush) {
-        rt_->DrawTextW(L"TrayLLT", 7, titleFmt_, D2D1::RectF(24.0f, 160.0f, kAboutClientW - 24.0f, 188.0f), whiteBrush);
+        rt_->DrawTextW(L"TrayLT", 6, titleFmt_, D2D1::RectF(24.0f, 160.0f, kAboutClientW - 24.0f, 188.0f), whiteBrush);
     }
     if (mutedBrush) {
         rt_->DrawTextW(kAuthorHandle, static_cast<UINT32>(wcslen(kAuthorHandle)), subFmt_,
