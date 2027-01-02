@@ -79,6 +79,11 @@ public:
     bool GetAlwaysOnUsb(AlwaysOnUsbState& outState, DWORD* outErr = nullptr);
     bool SetAlwaysOnUsb(AlwaysOnUsbState state, DWORD* outErr = nullptr);
 
+    // IOCTL 0x83102144 white keyboard backlight
+    bool GetWhiteBacklightMaxLevel(int& outMaxLevel, DWORD* outErr = nullptr);
+    bool GetWhiteBacklightLevel(int& outLevel, DWORD* outErr = nullptr);
+    bool SetWhiteBacklightLevel(int level, DWORD* outErr = nullptr);
+
     DriverBenchmarkResult RunBenchmark(int iterations = 10);
 
 private:

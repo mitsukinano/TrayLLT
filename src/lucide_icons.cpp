@@ -476,6 +476,406 @@ constexpr PathOp kOps_Bell[] = {
     { PathOpKind::Arc, 6.0f, 8.0f, 6.0f, 6.0f, 0.0f, 0, false, false },
     { PathOpKind::Bezier, 6.0f, 12.499f, 4.589f, 13.956f, 3.262f, 15.326f, false, false },
 };
+constexpr PathOp kOps_Minus[] = {
+    { PathOpKind::Move, 5.000f, 12.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 19.000f, 12.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+};
+constexpr RectDef kRects_Square[] = {
+    { 3.000f, 3.000f, 18.000f, 18.000f, 2.000f, 2.000f },
+};
+constexpr PathOp kOps_Copy[] = {
+    { PathOpKind::Move, 4.000f, 16.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Bezier, 2.900f, 16.000f, 2.000f, 15.100f, 2.000f, 14.000f, false, false },
+    { PathOpKind::Line, 2.000f, 4.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Bezier, 2.000f, 2.900f, 2.900f, 2.000f, 4.000f, 2.000f, false, false },
+    { PathOpKind::Line, 14.000f, 2.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Bezier, 15.100f, 2.000f, 16.000f, 2.900f, 16.000f, 4.000f, false, false },
+};
+constexpr RectDef kRects_Copy[] = {
+    { 8.000f, 8.000f, 14.000f, 14.000f, 2.000f, 2.000f },
+};
+constexpr PathOp kOps_X[] = {
+    { PathOpKind::Move, 18.000f, 6.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 6.000f, 18.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 6.000f, 6.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 18.000f, 18.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+};
+constexpr PathOp kOps_ChevronUp[] = {
+    { PathOpKind::Move, 18.000f, 15.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 12.000f, 9.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 6.000f, 15.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+};
+constexpr PathOp kOps_ChevronLeft[] = {
+    { PathOpKind::Move, 15.000f, 18.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 9.000f, 12.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 15.000f, 6.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+};
+constexpr PathOp kOps_ChevronRight[] = {
+    { PathOpKind::Move, 9.000f, 18.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 15.000f, 12.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 9.000f, 6.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+};
+constexpr PathOp kOps_Plus[] = {
+    { PathOpKind::Move, 5.000f, 12.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 19.000f, 12.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 12.000f, 5.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 12.000f, 19.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+};
+constexpr PathOp kOps_Trash2[] = {
+    { PathOpKind::Move, 10.000f, 11.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 10.000f, 17.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 14.000f, 11.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 14.000f, 17.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 19.000f, 6.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 19.000f, 20.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 17.000f, 22.000f, 2.000f, 2.000f, 0.000f, 0.000f, false, true },
+    { PathOpKind::Line, 7.000f, 22.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 5.000f, 20.000f, 2.000f, 2.000f, 0.000f, 0.000f, false, true },
+    { PathOpKind::Line, 5.000f, 6.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 3.000f, 6.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 21.000f, 6.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 8.000f, 6.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 8.000f, 4.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 10.000f, 2.000f, 2.000f, 2.000f, 0.000f, 0.000f, false, true },
+    { PathOpKind::Line, 14.000f, 2.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 16.000f, 4.000f, 2.000f, 2.000f, 0.000f, 0.000f, false, true },
+    { PathOpKind::Line, 16.000f, 6.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+};
+constexpr PathOp kOps_Play[] = {
+    { PathOpKind::Move, 5.000f, 5.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 8.008f, 3.272f, 2.000f, 2.000f, 0.000f, 0.000f, false, true },
+    { PathOpKind::Line, 20.005f, 10.270f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 20.008f, 13.728f, 2.000f, 2.000f, 0.000f, 0.000f, false, true },
+    { PathOpKind::Line, 8.008f, 20.728f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 5.000f, 19.000f, 2.000f, 2.000f, 0.000f, 0.000f, false, true },
+    { PathOpKind::Close, 0.000f, 0.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+};
+constexpr PathOp kOps_Monitor[] = {
+    { PathOpKind::Move, 8.000f, 21.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 16.000f, 21.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 12.000f, 17.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 12.000f, 21.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+};
+constexpr RectDef kRects_Monitor[] = {
+    { 2.000f, 3.000f, 20.000f, 14.000f, 2.000f, 2.000f },
+};
+constexpr PathOp kOps_Settings[] = {
+    { PathOpKind::Move, 9.671f, 4.136f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 14.330f, 4.136f, 2.340f, 2.340f, 0.000f, 0.000f, false, true },
+    { PathOpKind::Arc, 17.649f, 6.051f, 2.340f, 2.340f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 19.979f, 10.084f, 2.340f, 2.340f, 0.000f, 0.000f, false, true },
+    { PathOpKind::Arc, 19.979f, 13.915f, 2.340f, 2.340f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 17.649f, 17.948f, 2.340f, 2.340f, 0.000f, 0.000f, false, true },
+    { PathOpKind::Arc, 14.330f, 19.863f, 2.340f, 2.340f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 9.671f, 19.863f, 2.340f, 2.340f, 0.000f, 0.000f, false, true },
+    { PathOpKind::Arc, 6.351f, 17.948f, 2.340f, 2.340f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 4.021f, 13.915f, 2.340f, 2.340f, 0.000f, 0.000f, false, true },
+    { PathOpKind::Arc, 4.021f, 10.084f, 2.340f, 2.340f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 6.350f, 6.051f, 2.340f, 2.340f, 0.000f, 0.000f, false, true },
+    { PathOpKind::Arc, 9.669f, 4.136f, 2.340f, 2.340f, 0.000f, 0.000f, false, false },
+};
+constexpr CircleDef kCircles_Settings[] = {
+    { 12.000f, 12.000f, 3.000f },
+};
+constexpr PathOp kOps_Sun[] = {
+    { PathOpKind::Move, 12.000f, 2.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 12.000f, 4.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 12.000f, 20.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 12.000f, 22.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 4.930f, 4.930f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 6.340f, 6.340f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 17.660f, 17.660f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 19.070f, 19.070f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 2.000f, 12.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 4.000f, 12.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 20.000f, 12.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 22.000f, 12.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 6.340f, 17.660f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 4.930f, 19.070f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 19.070f, 4.930f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 17.660f, 6.340f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+};
+constexpr CircleDef kCircles_Sun[] = {
+    { 12.000f, 12.000f, 4.000f },
+};
+constexpr PathOp kOps_Fan[] = {
+    { PathOpKind::Move, 10.827f, 16.379f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 2.209f, 9.377f, 6.082f, 6.082f, 0.000f, 0.000f, false, true },
+    { PathOpKind::Line, 7.621f, 10.827f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 14.623f, 2.209f, 6.082f, 6.082f, 0.000f, 0.000f, false, true },
+    { PathOpKind::Line, 13.173f, 7.621f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 21.791f, 14.623f, 6.082f, 6.082f, 0.000f, 0.000f, false, true },
+    { PathOpKind::Line, 16.379f, 13.173f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 9.377f, 21.791f, 6.082f, 6.082f, 0.000f, 0.000f, false, true },
+    { PathOpKind::Close, 0.000f, 0.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 12.000f, 12.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 12.000f, 12.010f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+};
+constexpr PathOp kOps_Thermometer[] = {
+    { PathOpKind::Move, 14.000f, 4.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 14.000f, 14.540f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 10.000f, 14.540f, 4.000f, 4.000f, 0.000f, 0.000f, true, true },
+    { PathOpKind::Line, 10.000f, 4.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 14.000f, 4.000f, 2.000f, 2.000f, 0.000f, 0.000f, false, true },
+};
+constexpr PathOp kOps_Save[] = {
+    { PathOpKind::Move, 15.200f, 3.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 16.600f, 3.600f, 2.000f, 2.000f, 0.000f, 0.000f, false, true },
+    { PathOpKind::Line, 20.400f, 7.400f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 21.000f, 8.800f, 2.000f, 2.000f, 0.000f, 0.000f, false, true },
+    { PathOpKind::Line, 21.000f, 19.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 19.000f, 21.000f, 2.000f, 2.000f, 0.000f, 0.000f, false, true },
+    { PathOpKind::Line, 5.000f, 21.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 3.000f, 19.000f, 2.000f, 2.000f, 0.000f, 0.000f, false, true },
+    { PathOpKind::Line, 3.000f, 5.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 5.000f, 3.000f, 2.000f, 2.000f, 0.000f, 0.000f, false, true },
+    { PathOpKind::Close, 0.000f, 0.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 17.000f, 21.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 17.000f, 14.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 16.000f, 13.000f, 1.000f, 1.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 8.000f, 13.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 7.000f, 14.000f, 1.000f, 1.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 7.000f, 21.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 7.000f, 3.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 7.000f, 7.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 8.000f, 8.000f, 1.000f, 1.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 15.000f, 8.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+};
+constexpr PathOp kOps_Folder[] = {
+    { PathOpKind::Move, 20.000f, 20.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 22.000f, 18.000f, 2.000f, 2.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 22.000f, 8.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 20.000f, 6.000f, 2.000f, 2.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 12.100f, 6.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 10.410f, 5.100f, 2.000f, 2.000f, 0.000f, 0.000f, false, true },
+    { PathOpKind::Line, 9.600f, 3.900f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 7.930f, 3.000f, 2.000f, 2.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 4.000f, 3.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 2.000f, 5.000f, 2.000f, 2.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 2.000f, 18.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 4.000f, 20.000f, 2.000f, 2.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Close, 0.000f, 0.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+};
+constexpr PathOp kOps_FileText[] = {
+    { PathOpKind::Move, 6.000f, 22.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 4.000f, 20.000f, 2.000f, 2.000f, 0.000f, 0.000f, false, true },
+    { PathOpKind::Line, 4.000f, 4.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 6.000f, 2.000f, 2.000f, 2.000f, 0.000f, 0.000f, false, true },
+    { PathOpKind::Line, 14.000f, 2.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 15.704f, 2.706f, 2.400f, 2.400f, 0.000f, 0.000f, false, true },
+    { PathOpKind::Line, 19.292f, 6.294f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 20.000f, 8.000f, 2.400f, 2.400f, 0.000f, 0.000f, false, true },
+    { PathOpKind::Line, 20.000f, 20.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 18.000f, 22.000f, 2.000f, 2.000f, 0.000f, 0.000f, false, true },
+    { PathOpKind::Close, 0.000f, 0.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 14.000f, 2.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 14.000f, 7.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 15.000f, 8.000f, 1.000f, 1.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 20.000f, 8.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 10.000f, 9.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 8.000f, 9.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 16.000f, 13.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 8.000f, 13.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 16.000f, 17.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 8.000f, 17.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+};
+constexpr PathOp kOps_Download[] = {
+    { PathOpKind::Move, 12.000f, 15.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 12.000f, 3.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 21.000f, 15.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 21.000f, 19.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 19.000f, 21.000f, 2.000f, 2.000f, 0.000f, 0.000f, false, true },
+    { PathOpKind::Line, 5.000f, 21.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 3.000f, 19.000f, 2.000f, 2.000f, 0.000f, 0.000f, false, true },
+    { PathOpKind::Line, 3.000f, 15.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 7.000f, 10.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 12.000f, 15.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 17.000f, 10.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+};
+constexpr PathOp kOps_Upload[] = {
+    { PathOpKind::Move, 12.000f, 3.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 12.000f, 15.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 17.000f, 8.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 12.000f, 3.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 7.000f, 8.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 21.000f, 15.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 21.000f, 19.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 19.000f, 21.000f, 2.000f, 2.000f, 0.000f, 0.000f, false, true },
+    { PathOpKind::Line, 5.000f, 21.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 3.000f, 19.000f, 2.000f, 2.000f, 0.000f, 0.000f, false, true },
+    { PathOpKind::Line, 3.000f, 15.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+};
+constexpr PathOp kOps_RotateCcw[] = {
+    { PathOpKind::Move, 3.000f, 12.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 12.000f, 3.000f, 9.000f, 9.000f, 0.000f, 0.000f, true, false },
+    { PathOpKind::Arc, 5.260f, 5.740f, 9.750f, 9.750f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 3.000f, 8.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 3.000f, 3.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 3.000f, 8.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 8.000f, 8.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+};
+constexpr PathOp kOps_Eye[] = {
+    { PathOpKind::Move, 2.062f, 12.348f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 2.062f, 11.652f, 1.000f, 1.000f, 0.000f, 0.000f, false, true },
+    { PathOpKind::Arc, 21.938f, 11.652f, 10.750f, 10.750f, 0.000f, 0.000f, false, true },
+    { PathOpKind::Arc, 21.938f, 12.348f, 1.000f, 1.000f, 0.000f, 0.000f, false, true },
+    { PathOpKind::Arc, 2.062f, 12.348f, 10.750f, 10.750f, 0.000f, 0.000f, false, true },
+};
+constexpr CircleDef kCircles_Eye[] = {
+    { 12.000f, 12.000f, 3.000f },
+};
+constexpr PathOp kOps_Image[] = {
+    { PathOpKind::Move, 21.000f, 15.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 17.914f, 11.914f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 15.086f, 11.914f, 2.000f, 2.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 6.000f, 21.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+};
+constexpr RectDef kRects_Image[] = {
+    { 3.000f, 3.000f, 18.000f, 18.000f, 2.000f, 2.000f },
+};
+constexpr CircleDef kCircles_Image[] = {
+    { 9.000f, 9.000f, 2.000f },
+};
+constexpr PathOp kOps_Palette[] = {
+    { PathOpKind::Move, 12.000f, 22.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 12.000f, 2.000f, 1.000f, 1.000f, 0.000f, 0.000f, false, true },
+    { PathOpKind::Arc, 22.000f, 11.000f, 10.000f, 9.000f, 0.000f, 0.000f, false, true },
+    { PathOpKind::Arc, 17.000f, 16.000f, 5.000f, 5.000f, 0.000f, 0.000f, false, true },
+    { PathOpKind::Line, 14.750f, 16.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 13.350f, 18.800f, 1.750f, 1.750f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 13.650f, 19.200f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 12.250f, 22.000f, 1.750f, 1.750f, 0.000f, 0.000f, false, true },
+    { PathOpKind::Close, 0.000f, 0.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+};
+constexpr CircleDef kCircles_Palette[] = {
+    { 13.500f, 6.500f, 0.500f },
+    { 17.500f, 10.500f, 0.500f },
+    { 6.500f, 12.500f, 0.500f },
+    { 8.500f, 7.500f, 0.500f },
+};
+constexpr PathOp kOps_MemoryStick[] = {
+    { PathOpKind::Move, 12.000f, 12.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 12.000f, 10.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 12.000f, 18.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 12.000f, 16.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 16.000f, 12.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 16.000f, 10.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 16.000f, 18.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 16.000f, 16.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 2.000f, 11.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 3.500f, 11.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 20.000f, 18.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 20.000f, 16.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 20.500f, 11.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 22.000f, 11.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 4.000f, 18.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 4.000f, 16.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 8.000f, 12.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 8.000f, 10.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 8.000f, 18.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 8.000f, 16.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+};
+constexpr RectDef kRects_MemoryStick[] = {
+    { 2.000f, 6.000f, 20.000f, 10.000f, 2.000f, 2.000f },
+};
+constexpr PathOp kOps_Activity[] = {
+    { PathOpKind::Move, 22.000f, 12.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 19.520f, 12.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 17.590f, 13.460f, 2.000f, 2.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 15.240f, 21.820f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 14.760f, 21.820f, 0.250f, 0.250f, 0.000f, 0.000f, false, true },
+    { PathOpKind::Line, 9.240f, 2.180f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 8.760f, 2.180f, 0.250f, 0.250f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 6.410f, 10.540f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 4.490f, 12.000f, 2.000f, 2.000f, 0.000f, 0.000f, false, true },
+    { PathOpKind::Line, 2.000f, 12.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+};
+constexpr PathOp kOps_Timer[] = {
+    { PathOpKind::Move, 10.000f, 2.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 14.000f, 2.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 12.000f, 14.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 15.000f, 11.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+};
+constexpr CircleDef kCircles_Timer[] = {
+    { 12.000f, 14.000f, 8.000f },
+};
+constexpr PathOp kOps_Clock[] = {
+    { PathOpKind::Move, 12.000f, 6.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 12.000f, 12.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 16.000f, 14.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+};
+constexpr CircleDef kCircles_Clock[] = {
+    { 12.000f, 12.000f, 10.000f },
+};
+constexpr PathOp kOps_Wifi[] = {
+    { PathOpKind::Move, 12.000f, 20.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 12.010f, 20.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 2.000f, 8.820f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 22.000f, 8.820f, 15.000f, 15.000f, 0.000f, 0.000f, false, true },
+    { PathOpKind::Move, 5.000f, 12.859f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 19.000f, 12.859f, 10.000f, 10.000f, 0.000f, 0.000f, false, true },
+    { PathOpKind::Move, 8.500f, 16.429f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 15.500f, 16.429f, 5.000f, 5.000f, 0.000f, 0.000f, false, true },
+};
+constexpr PathOp kOps_ShieldAlert[] = {
+    { PathOpKind::Move, 20.000f, 13.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Bezier, 20.000f, 18.000f, 16.500f, 20.500f, 12.340f, 21.950f, false, false },
+    { PathOpKind::Arc, 11.670f, 21.940f, 1.000f, 1.000f, 0.000f, 0.000f, false, true },
+    { PathOpKind::Bezier, 7.500f, 20.500f, 4.000f, 18.000f, 4.000f, 13.000f, false, false },
+    { PathOpKind::Line, 4.000f, 6.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Arc, 5.000f, 5.000f, 1.000f, 1.000f, 0.000f, 0.000f, false, true },
+    { PathOpKind::Bezier, 7.000f, 5.000f, 9.500f, 3.800f, 11.240f, 2.280f, false, false },
+    { PathOpKind::Arc, 12.760f, 2.280f, 1.170f, 1.170f, 0.000f, 0.000f, false, true },
+    { PathOpKind::Bezier, 14.510f, 3.810f, 17.000f, 5.000f, 19.000f, 5.000f, false, false },
+    { PathOpKind::Arc, 20.000f, 6.000f, 1.000f, 1.000f, 0.000f, 0.000f, false, true },
+    { PathOpKind::Close, 0.000f, 0.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 12.000f, 8.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 12.000f, 12.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 12.000f, 16.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 12.010f, 16.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+};
+constexpr PathOp kOps_SunDim[] = {
+    { PathOpKind::Move, 12.000f, 4.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 12.010f, 4.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 20.000f, 12.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 20.010f, 12.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 12.000f, 20.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 12.010f, 20.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 4.000f, 12.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 4.010f, 12.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 17.657f, 6.343f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 17.667f, 6.343f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 17.657f, 17.657f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 17.667f, 17.657f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 6.343f, 17.657f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 6.353f, 17.657f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 6.343f, 6.343f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 6.353f, 6.343f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+};
+constexpr CircleDef kCircles_SunDim[] = {
+    { 12.000f, 12.000f, 4.000f },
+};
+constexpr PathOp kOps_SunMedium[] = {
+    { PathOpKind::Move, 12.000f, 3.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 12.000f, 4.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 12.000f, 20.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 12.000f, 21.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 3.000f, 12.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 4.000f, 12.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 20.000f, 12.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 21.000f, 12.000f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 18.364f, 5.636f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 17.657f, 6.343f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 6.343f, 17.657f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 5.636f, 18.364f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 5.636f, 5.636f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 6.343f, 6.343f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Move, 17.657f, 17.657f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+    { PathOpKind::Line, 18.364f, 18.364f, 0.000f, 0.000f, 0.000f, 0.000f, false, false },
+};
+constexpr CircleDef kCircles_SunMedium[] = {
+    { 12.000f, 12.000f, 4.000f },
+};
 constexpr IconDef kIconDefs[] = {
     { kOps_Mic, 6, kRects_Mic, 1, nullptr, 0 },
     { kOps_MicOff, 16, nullptr, 0, nullptr, 0 },
@@ -511,7 +911,40 @@ constexpr IconDef kIconDefs[] = {
     { kOps_ArrowLeft, 5, nullptr, 0, nullptr, 0 },
     { kOps_ArrowRight, 5, nullptr, 0, nullptr, 0 },
     { kOps_Bell, 9, nullptr, 0, nullptr, 0 },
+    { kOps_Minus, 2, nullptr, 0, nullptr, 0 },
+    { nullptr, 0, kRects_Square, 1, nullptr, 0 },
+    { kOps_Copy, 6, kRects_Copy, 1, nullptr, 0 },
+    { kOps_X, 4, nullptr, 0, nullptr, 0 },
+    { kOps_ChevronUp, 3, nullptr, 0, nullptr, 0 },
+    { kOps_ChevronLeft, 3, nullptr, 0, nullptr, 0 },
+    { kOps_ChevronRight, 3, nullptr, 0, nullptr, 0 },
+    { kOps_Plus, 4, nullptr, 0, nullptr, 0 },
+    { kOps_Trash2, 18, nullptr, 0, nullptr, 0 },
+    { kOps_Play, 7, nullptr, 0, nullptr, 0 },
+    { kOps_Monitor, 4, kRects_Monitor, 1, nullptr, 0 },
+    { kOps_Settings, 13, nullptr, 0, kCircles_Settings, 1 },
+    { kOps_Sun, 16, nullptr, 0, kCircles_Sun, 1 },
+    { kOps_Fan, 11, nullptr, 0, nullptr, 0 },
+    { kOps_Thermometer, 5, nullptr, 0, nullptr, 0 },
+    { kOps_Save, 21, nullptr, 0, nullptr, 0 },
+    { kOps_Folder, 13, nullptr, 0, nullptr, 0 },
+    { kOps_FileText, 21, nullptr, 0, nullptr, 0 },
+    { kOps_Download, 11, nullptr, 0, nullptr, 0 },
+    { kOps_Upload, 11, nullptr, 0, nullptr, 0 },
+    { kOps_RotateCcw, 7, nullptr, 0, nullptr, 0 },
+    { kOps_Eye, 5, nullptr, 0, kCircles_Eye, 1 },
+    { kOps_Image, 4, kRects_Image, 1, kCircles_Image, 1 },
+    { kOps_Palette, 9, nullptr, 0, kCircles_Palette, 4 },
+    { kOps_MemoryStick, 20, kRects_MemoryStick, 1, nullptr, 0 },
+    { kOps_Activity, 10, nullptr, 0, nullptr, 0 },
+    { kOps_Timer, 4, nullptr, 0, kCircles_Timer, 1 },
+    { kOps_Clock, 3, nullptr, 0, kCircles_Clock, 1 },
+    { kOps_Wifi, 8, nullptr, 0, nullptr, 0 },
+    { kOps_ShieldAlert, 15, nullptr, 0, nullptr, 0 },
+    { kOps_SunDim, 16, nullptr, 0, kCircles_SunDim, 1 },
+    { kOps_SunMedium, 16, nullptr, 0, kCircles_SunMedium, 1 },
 };
+static_assert(sizeof(kIconDefs) / sizeof(kIconDefs[0]) == static_cast<size_t>(LucideIcon::Count), "LucideIcon count mismatch");
 
 } // namespace
 

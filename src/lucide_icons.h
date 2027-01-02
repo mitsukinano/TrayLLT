@@ -38,6 +38,11 @@ enum class LucideIcon : uint8_t {
     ArrowLeft,
     ArrowRight,
     Bell,
+    // ---- Vantless additions (official lucide-static paths; append-only) ----
+    Minus, Square, Copy, X, ChevronUp, ChevronLeft, ChevronRight, Plus, Trash2, Play,
+    Monitor, Settings, Sun, Fan, Thermometer, Save, Folder, FileText, Download, Upload,
+    RotateCcw, Eye, Image, Palette, MemoryStick, Activity, Timer, Clock, Wifi, ShieldAlert,
+    SunDim, SunMedium,
     Count
 };
 

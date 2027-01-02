@@ -11,6 +11,7 @@ constexpr DWORD kDeviceAccess = FILE_READ_DATA | FILE_WRITE_DATA;
 constexpr DWORD kIoctlEnergySettings          = 0x831020E8u;
 constexpr DWORD kIoctlBatteryChargeMode       = 0x831020F8u;
 constexpr DWORD kIoctlBatteryNightCharge      = 0x83102150u;
+constexpr DWORD kIoctlEnergyKeyboard          = 0x83102144u;
 
 constexpr DWORD kCmdSettingsRead = 0x2u;
 constexpr DWORD kCmdFnLockOn     = 0xEu;
@@ -19,6 +20,13 @@ constexpr DWORD kFnLockBit       = (1u << 10);
 
 constexpr DWORD kCmdBatteryRead  = 0xFFu;
 constexpr DWORD kCmdNightRead    = 0x11u;
+
+constexpr DWORD kKbReadCapability = 0x1u;
+constexpr DWORD kKbReadStatus     = 0x2u;
+constexpr DWORD kKbWriteStatus    = 0x3u;
+constexpr DWORD kKbValidMask      = 0x1u;
+constexpr DWORD kKbLevelMask      = 0xFu;
+constexpr DWORD kKbLevelShift     = 16u;
 
 class CsGuard {
 public:
@@ -439,4 +447,83 @@ DriverBenchmarkResult EnergyDriverClient::RunBenchmark(int iterations) {
     res.ok = true;
     res.lastError = ERROR_SUCCESS;
     return res;
+}
+
+bool EnergyDriverClient::GetWhiteBacklightMaxLevel(int& outMaxLevel, DWORD* outErr) {
+    outMaxLevel = 0;
+    CsGuard g(lock_);
+    DWORD cap = 0;
+    DWORD err = ERROR_SUCCESS;
+    if (!SendIoctlLocked(kIoctlEnergyKeyboard, kKbReadCapability, cap, err)) {
+        if (outErr) *outErr = err;
+        return false;
+    }
+    if ((cap & kKbValidMask) != kKbValidMask) {
+        if (outErr) *outErr = ERROR_NOT_SUPPORTED;
+        return false;
+    }
+    int maxLevel = static_cast<int>(cap >> 1);
+    if (maxLevel < 1) {
+        if (outErr) *outErr = ERROR_NOT_SUPPORTED;
+        return false;
+    }
+    outMaxLevel = maxLevel;
+    if (outErr) *outErr = ERROR_SUCCESS;
+    return true;
+}
+
+bool EnergyDriverClient::GetWhiteBacklightLevel(int& outLevel, DWORD* outErr) {
+    outLevel = 0;
+    CsGuard g(lock_);
+    DWORD cap = 0;
+    DWORD err = ERROR_SUCCESS;
+    if (!SendIoctlLocked(kIoctlEnergyKeyboard, kKbReadCapability, cap, err)) {
+        if (outErr) *outErr = err;
+        return false;
+    }
+    if ((cap & kKbValidMask) != kKbValidMask) {
+        if (outErr) *outErr = ERROR_NOT_SUPPORTED;
+        return false;
+    }
+    DWORD guard = (cap & ~kKbValidMask) << 3;
+    DWORD state = 0;
+    if (!SendIoctlLocked(kIoctlEnergyKeyboard, guard | kKbReadStatus, state, err)) {
+        if (outErr) *outErr = err;
+        return false;
+    }
+    if ((state & kKbValidMask) != kKbValidMask) {
+        if (outErr) *outErr = ERROR_INVALID_DATA;
+        return false;
+    }
+    outLevel = static_cast<int>((state & kKbLevelMask) >> 1);
+    if (outErr) *outErr = ERROR_SUCCESS;
+    return true;
+}
+
+bool EnergyDriverClient::SetWhiteBacklightLevel(int level, DWORD* outErr) {
+    if (level < 0) {
+        if (outErr) *outErr = ERROR_INVALID_PARAMETER;
+        return false;
+    }
+    CsGuard g(lock_);
+    DWORD cap = 0;
+    DWORD err = ERROR_SUCCESS;
+    if (!SendIoctlLocked(kIoctlEnergyKeyboard, kKbReadCapability, cap, err)) {
+        if (outErr) *outErr = err;
+        return false;
+    }
+    if ((cap & kKbValidMask) != kKbValidMask) {
+        if (outErr) *outErr = ERROR_NOT_SUPPORTED;
+        return false;
+    }
+    if (static_cast<DWORD>(level) > (cap >> 1)) {
+        if (outErr) *outErr = ERROR_INVALID_PARAMETER;
+        return false;
+    }
+    DWORD guard = (cap & ~kKbValidMask) << 3;
+    DWORD cmd = guard | (static_cast<DWORD>(level) << kKbLevelShift) | kKbWriteStatus;
+    DWORD outVal = 0;
+    bool ok = SendIoctlLocked(kIoctlEnergyKeyboard, cmd, outVal, err);
+    if (outErr) *outErr = err;
+    return ok;
 }
